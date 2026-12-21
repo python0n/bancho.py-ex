@@ -47,6 +47,7 @@ FAIL_COUNTERS_MAX = 20_000
 
 # which counters a check uses; they never mix
 SCOPE_LOGIN = "login"  # game login
+SCOPE_LAZER = "lazer"  # login through the lazer gateway
 SCOPE_WEB = "web"  # /web/ endpoints (score submission, leaderboards, ...)
 
 

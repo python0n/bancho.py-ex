@@ -92,6 +92,9 @@ DEVELOPER_MODE = read_bool(os.environ["DEVELOPER_MODE"])
 # may see restricted players in the v1 api (needed for their own profile/staff)
 INTERNAL_API_KEY = os.environ.get("INTERNAL_API_KEY", "")
 
+# shared secret of the lazer gateway (tsg-lazer); empty = the gateway is off
+LAZER_API_KEY = os.environ.get("LAZER_API_KEY", "")
+
 with open("pyproject.toml", "rb") as f:
     VERSION = tomllib.load(f)["tool"]["poetry"]["version"]
 WEB_DOMAIN = DOMAIN
