@@ -112,6 +112,18 @@ changelog.
   nginx with a local GeoIP database). The ip-api.com lookup over plain HTTP is only a fallback and
   can be turned off; without any location the login still works with the saved country.
 
+### Lazer gateway
+- `/v1/lazer/*`: endpoints for [tsg-lazer](https://github.com/python0n/tsg-lazer), the server our lazer client talks to.
+  Accounts, scores, maps, friends, blocks, clans, comments and medals stay in one place, the gateway has no copy
+  of them. Needs `X-Lazer-Key` and answers 404 to anything that came through the proxy (`X-Forwarded-For`).
+- A score from lazer is saved like one from stable (best score rules, stats, ranks, medals, #1s), and what only
+  lazer has is kept in `lazer_scores`. Custom speeds of DT, NC, HT and DC are used for pp.
+- Status `4` for scores with mods that don't count: kept, without pp and never picked as a best score.
+- Modes 12 and 16 for plays with the cheats of our client: own rankings and stats, no medals or announcements,
+  hidden in the public API.
+- Players of lazer are on the same list of online players: stable, the website and the Discord bot see them.
+- `lazer_map_tags`, `lazer_reports`, `lazer_errors`: tags of maps, reports and errors sent by the client.
+
 ### Redis
 - `ex:map_status_change` on every map status change; `#announce` and `#osu` messages; BSS uploads.
   Our Discord bot listens to these.
@@ -126,6 +138,8 @@ changelog.
 | --- | --- |
 | `INTERNAL_API_KEY` | key the website sends to see restricted players and to save accepted replays; same value in Shiina's `.env` |
 | `OSZ2_SERVICE_URL` | address of osz2-service, e.g. `http://osz2-service:8080` |
+| `LAZER_API_KEY` | shared key of the lazer gateway; empty turns the gateway endpoints off |
+| `LAZER_SCORES` | `True` lets the gateway save scores |
 | `GEOLOC_IPAPI` | `false` turns off the ip-api.com fallback when the proxy sends the country headers |
 
 ## Frontend
