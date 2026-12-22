@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from . import BaseModel
 
@@ -35,3 +36,6 @@ class Score(BaseModel):
     play_time: datetime
     time_elapsed: int
     perfect: bool
+
+    # only for the gateway and the Discord bot: what was played in lazer
+    lazer: dict[str, Any] | None = None

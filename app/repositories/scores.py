@@ -19,6 +19,7 @@ from sqlalchemy.dialects.mysql import TINYINT
 import app.state.services
 from app._typing import UNSET
 from app._typing import _UnsetSentinel
+from app.constants.gamemodes import GameMode
 from app.repositories import Base
 from app.repositories.users import IS_UNRESTRICTED
 from app.repositories.users import UsersTable
@@ -186,8 +187,11 @@ async def fetch_count(
     mode: int | None = None,
     user_id: int | None = None,
     hide_restricted: bool = False,
+    hide_cheats: bool = False,
 ) -> int:
     select_stmt = select(func.count().label("count")).select_from(ScoresTable)
+    if hide_cheats:
+        select_stmt = select_stmt.where(ScoresTable.mode < GameMode.CHEAT_OSU)
     if hide_restricted:
         select_stmt = select_stmt.where(ScoresTable.userid.in_(_unrestricted_ids()))
     if map_md5 is not None:
@@ -215,8 +219,11 @@ async def fetch_many(
     page: int | None = None,
     page_size: int | None = None,
     hide_restricted: bool = False,
+    hide_cheats: bool = False,
 ) -> list[Score]:
     select_stmt = select(*READ_PARAMS)
+    if hide_cheats:
+        select_stmt = select_stmt.where(ScoresTable.mode < GameMode.CHEAT_OSU)
     if hide_restricted:
         select_stmt = select_stmt.where(ScoresTable.userid.in_(_unrestricted_ids()))
     if map_md5 is not None:

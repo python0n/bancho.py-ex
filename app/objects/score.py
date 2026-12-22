@@ -123,6 +123,8 @@ class Score:
         # TODO: check whether the reamining Optional's should be
         self.id: int | None = None
         self.bmap: Beatmap | None = None
+        # set for plays from lazer: {"mods": [...], "speed": 1.25}
+        self.lazer: dict[str, object] | None = None
         self.player: Player | None = None
 
         self.mode: GameMode
@@ -190,6 +192,9 @@ class Score:
             'client_checksum': self.client_checksum,
             'rank': self.rank
         }
+
+        if self.lazer is not None:
+            data['lazer'] = self.lazer
 
         # Only include beatmap id if available
         if self.bmap:

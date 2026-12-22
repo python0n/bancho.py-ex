@@ -43,6 +43,7 @@ from app.objects.score import Score
 from app.repositories import users as users_repo
 from app.usecases import lazer_presence
 from app.usecases import passwords
+from app.usecases.lazer_marks import lazer_mark
 from app.usecases.notifications import notify
 from app.usecases.replay_approval import REPLAYS_PATH
 from app.usecases.replay_approval import ApprovalError
@@ -992,6 +993,7 @@ async def lazer_submit(args: SubmitRequest) -> dict[str, object]:
             player, bmap, row, replay,
             played_at=datetime.now(), length_ms=args.time_elapsed, passed=args.passed,
             cheat=args.cheat, unranked=not args.ranked, speed=args.speed,
+            lazer=lazer_mark(args.lazer | ({"speed": args.speed} if args.speed else {})),
         )
     except ApprovalError as e:
         # 409: this play is already saved

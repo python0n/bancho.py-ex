@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 from fastapi import APIRouter
+from fastapi import Depends
 from fastapi import status
 from fastapi.param_functions import Query
 
 import app.state.sessions
+from app.api.v1.api import sees_cheats
 from app.api.v2.common import responses
 from app.api.v2.common.responses import Failure
 from app.api.v2.common.responses import Success
 from app.api.v2.models.players import Player
 from app.api.v2.models.players import PlayerStats
 from app.api.v2.models.players import PlayerStatus
+from app.constants.gamemodes import GameMode
 from app.constants.privileges import Privileges
 from app.repositories import stats as stats_repo
 from app.repositories import users as users_repo
@@ -108,8 +111,11 @@ async def get_player_status(player_id: int) -> Success[PlayerStatus] | Failure:
 async def get_player_mode_stats(
     player_id: int,
     mode: int,
+    cheats: bool = Depends(sees_cheats),
 ) -> Success[PlayerStats] | Failure:
     data = await stats_repo.fetch_one(player_id, mode)
+    if mode >= GameMode.CHEAT_OSU and not cheats:
+        data = None
     if data is None or await _is_hidden(player_id):
         return responses.failure(
             message="Player stats not found.",
@@ -125,6 +131,7 @@ async def get_player_stats(
     player_id: int,
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
+    cheats: bool = Depends(sees_cheats),
 ) -> Success[list[PlayerStats]] | Failure:
     if await _is_hidden(player_id):
         return responses.failure(
@@ -140,6 +147,11 @@ async def get_player_stats(
     total_stats = await stats_repo.fetch_count(
         player_id=player_id,
     )
+
+    if not cheats:
+        shown = [rec for rec in data if rec["mode"] < GameMode.CHEAT_OSU]
+        total_stats -= len(data) - len(shown)
+        data = shown
 
     response = [PlayerStats.from_mapping(rec) for rec in data]
     return responses.success(

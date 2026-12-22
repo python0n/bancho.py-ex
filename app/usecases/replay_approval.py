@@ -195,6 +195,7 @@ async def save_replay_score(
     cheat: bool = False,
     unranked: bool = False,
     speed: float | None = None,
+    lazer: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Save a score with its replay.
 
@@ -208,6 +209,7 @@ async def save_replay_score(
     `unranked` is a play with mods of lazer that do not count: it is kept and
     counted as a play, but gives no pp and is never the best on a map.
     `speed` is set for DT and HT at another speed than 1.5x and 0.75x.
+    `lazer` is what the Discord bot shows next to a play from lazer.
     """
     from app.api.domains.osu import _fmt_mods_for_announce
     from app.api.domains.osu import _is_ranked_for_first_places
@@ -246,6 +248,7 @@ async def save_replay_score(
     score.perfect = bool(row["perfect"])
     score.grade = Grade.from_str(row["grade"] or "N")
     score.passed = passed
+    score.lazer = lazer
     score.client_checksum = row["replay_md5"]
     score.client_flags = ClientFlags(0)
     score.server_time = played_at or datetime.now()

@@ -35,6 +35,7 @@ from app.repositories import stats as stats_repo
 from app.repositories import tourney_pool_maps as tourney_pool_maps_repo
 from app.repositories import tourney_pools as tourney_pools_repo
 from app.repositories import users as users_repo
+from app.usecases.lazer_marks import fetch_lazer_marks
 from app.usecases.performance import ScoreParams
 
 AVATARS_PATH = SystemPath.cwd() / ".data/avatars"
@@ -59,7 +60,7 @@ def is_internal_request(
 def sees_cheats(
     x_lazer_key: str | None = Header(None, include_in_schema=False),
 ) -> bool:
-    """Only the lazer gateway knows the rankings for plays with cheats."""
+    """Only the lazer gateway and the Discord bot know the rankings for plays with cheats."""
     import secrets
 
     key = app.settings.LAZER_API_KEY
@@ -450,18 +451,24 @@ async def api_get_player_scores(
     user_id: int | None = Query(None, alias="id", ge=3, le=2_147_483_647),
     username: str | None = Query(None, alias="name", pattern=regexes.USERNAME.pattern),
     mods_arg: str | None = Query(None, alias="mods"),
-    mode_arg: int = Query(0, alias="mode", ge=0, le=11),
+    mode_arg: int = Query(0, alias="mode", ge=0, le=16),
     limit: int = Query(25, ge=1, le=100),
     include_loved: bool = False,
     include_failed: bool = True,
     internal: bool = Depends(is_internal_request),
+    cheats: bool = Depends(sees_cheats),
 ) -> Response:
     """Return a list of a given user's recent/best scores."""
-    if mode_arg in (
-        GameMode.RELAX_MANIA,
-        GameMode.AUTOPILOT_CATCH,
-        GameMode.AUTOPILOT_TAIKO,
-        GameMode.AUTOPILOT_MANIA,
+    if (
+        mode_arg
+        in (
+            GameMode.RELAX_MANIA,
+            GameMode.AUTOPILOT_CATCH,
+            GameMode.AUTOPILOT_TAIKO,
+            GameMode.AUTOPILOT_MANIA,
+        )
+        or mode_arg in (13, 14, 15)
+        or (mode_arg > 11 and not cheats)
     ):
         return ORJSONResponse(
             {"status": "Invalid gamemode."},
@@ -602,6 +609,11 @@ async def api_get_player_scores(
         }
         for row in rows
     ]
+
+    if cheats:  # the gateway and the Discord bot also want to know what comes from lazer
+        marks = await fetch_lazer_marks(row["id"] for row in rows)
+        for row in rows:
+            row["lazer"] = marks.get(row["id"])
 
     clan: clans_repo.Clan | None = None
     if player.clan_id:
@@ -749,15 +761,21 @@ async def api_get_map_scores(
     map_id: int | None = Query(None, alias="id", ge=0, le=2_147_483_647),
     map_md5: str | None = Query(None, alias="md5", min_length=32, max_length=32),
     mods_arg: str | None = Query(None, alias="mods"),
-    mode_arg: int = Query(0, alias="mode", ge=0, le=11),
+    mode_arg: int = Query(0, alias="mode", ge=0, le=16),
     limit: int = Query(50, ge=1, le=100),
+    cheats: bool = Depends(sees_cheats),
 ) -> Response:
     """Return the top n scores on a given beatmap."""
-    if mode_arg in (
-        GameMode.RELAX_MANIA,
-        GameMode.AUTOPILOT_CATCH,
-        GameMode.AUTOPILOT_TAIKO,
-        GameMode.AUTOPILOT_MANIA,
+    if (
+        mode_arg
+        in (
+            GameMode.RELAX_MANIA,
+            GameMode.AUTOPILOT_CATCH,
+            GameMode.AUTOPILOT_TAIKO,
+            GameMode.AUTOPILOT_MANIA,
+        )
+        or mode_arg in (13, 14, 15)
+        or (mode_arg > 11 and not cheats)
     ):
         return ORJSONResponse(
             {"status": "Invalid gamemode."},
@@ -800,7 +818,7 @@ async def api_get_map_scores(
         mods = None
 
     query = [
-        "SELECT s.map_md5, s.score, s.pp, s.acc, s.max_combo, s.mods, "
+        f"SELECT {'s.id, ' if cheats else ''}s.map_md5, s.score, s.pp, s.acc, s.max_combo, s.mods, "
         "s.n300, s.n100, s.n50, s.nmiss, s.ngeki, s.nkatu, s.grade, s.status, "
         "s.mode, s.play_time, s.time_elapsed, s.userid, s.perfect, "
         "u.name player_name, u.country player_country, "
@@ -837,11 +855,16 @@ async def api_get_map_scores(
     params["limit"] = limit
 
     rows = await app.state.services.database.fetch_all(" ".join(query), params)
+    scores = [_json_row(row) for row in rows]
+    if cheats:
+        marks = await fetch_lazer_marks(score["id"] for score in scores)
+        for score in scores:
+            score["lazer"] = marks.get(score["id"])
 
     return ORJSONResponse(
         {
             "status": "success",
-            "scores": [_json_row(row) for row in rows],
+            "scores": scores,
         },
     )
 
@@ -850,9 +873,12 @@ async def api_get_map_scores(
 async def api_get_score_info(
     score_id: int = Query(..., alias="id", ge=0, le=9_223_372_036_854_775_807),
     internal: bool = Depends(is_internal_request),
+    cheats: bool = Depends(sees_cheats),
 ) -> Response:
     """Return information about a given score."""
     score = await scores_repo.fetch_one(score_id)
+    if score is not None and GameMode(score["mode"]).is_cheat and not (cheats or internal):
+        score = None
 
     if score is not None and not internal:
         owner = await users_repo.fetch_one(id=score["userid"])
