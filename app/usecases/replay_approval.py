@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import lzma
-import shutil
 import struct
 from datetime import datetime
 from pathlib import Path
@@ -76,18 +75,39 @@ def _read_string(data: bytes, pos: int) -> int:
     return pos
 
 
+def _read_osr(data: bytes) -> tuple[int, bytes]:
+    """(time of the play in .NET ticks, compressed frames) from an .osr file."""
+    pos = 1 + 4  # mode, version
+    for _ in range(3):  # map md5, player name, replay md5
+        pos = _read_string(data, pos)
+    pos += 6 * 2 + 4 + 2 + 1 + 4  # hit counts, score, combo, perfect, mods
+    pos = _read_string(data, pos)  # life bar
+    ticks, length = struct.unpack_from("<qi", data, pos)
+    pos += 12
+    if not 0 <= length <= len(data) - pos:
+        raise IndexError("the frames are cut short")
+    return ticks, data[pos : pos + length]
+
+
+def replay_frames(data: bytes) -> bytes:
+    """The part of an .osr file kept on the server.
+
+    The game and /v1/get_replay expect bare LZMA frames, the way the game sends
+    them after a play; the header is built again for every download.
+    """
+    try:
+        frames = _read_osr(data)[1]
+    except (IndexError, struct.error):
+        frames = b""
+    if not frames.startswith(b"\x5d\x00\x00"):  # the LZMA header the game writes
+        raise ApprovalError("invalid_replay", "The replay file is damaged.", 422)
+    return frames
+
+
 def parse_osr_times(data: bytes) -> tuple[datetime | None, int]:
     """(time the replay was played, length of the play in ms) from an .osr file."""
     try:
-        pos = 1 + 4  # mode, version
-        for _ in range(3):  # map md5, player name, replay md5
-            pos = _read_string(data, pos)
-        pos += 6 * 2 + 4 + 2 + 1 + 4  # hit counts, score, combo, perfect, mods
-        pos = _read_string(data, pos)  # life bar
-        (ticks,) = struct.unpack_from("<q", data, pos)
-        pos += 8
-        (replay_len,) = struct.unpack_from("<i", data, pos)
-        pos += 4
+        ticks, compressed = _read_osr(data)
     except (IndexError, struct.error):
         return None, 0
 
@@ -101,13 +121,13 @@ def parse_osr_times(data: bytes) -> tuple[datetime | None, int]:
         played_at = None
 
     length_ms = 0
-    if replay_len > 0:
+    if compressed:
         try:
             # never decompress more than a real replay can hold (a small
             # file can otherwise unpack to gigabytes)
             decompressor = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE)
             frames = decompressor.decompress(
-                data[pos : pos + replay_len],
+                compressed,
                 max_length=MAX_REPLAY_FRAMES_SIZE,
             )
             if not decompressor.eof:
@@ -158,6 +178,7 @@ async def approve_pending_replay(pending_id: int) -> dict[str, Any]:
     osr_bytes = osr_file.read_bytes()
     # parsing can take a moment on a long replay: keep the server responsive
     played_at, length_ms = await asyncio.to_thread(parse_osr_times, osr_bytes)
+    osr_bytes = replay_frames(osr_bytes)
 
     mods = Mods(int(row["mods"]))
     mode_vn = int(row["mode"])
@@ -336,9 +357,10 @@ async def approve_pending_replay(pending_id: int) -> dict[str, Any]:
     else:
         # RX/AP: preserve production publication behavior; separate risk remains.
         try:
-            shutil.move(str(osr_file), str(REPLAYS_PATH / f"{score.id}.osr"))
+            (REPLAYS_PATH / f"{score.id}.osr").write_bytes(osr_bytes)
+            osr_file.unlink()
         except OSError as e:
-            log(f"[replay-approve] could not move {osr_file}: {e}", Ansi.LRED)
+            log(f"[replay-approve] could not save the replay of {score.id}: {e}", Ansi.LRED)
 
     if score.mode < GameMode.RELAX_OSU:
         try:
