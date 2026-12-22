@@ -815,9 +815,18 @@ async def api_get_map_scores(
         "LEFT JOIN clans c ON c.id = u.clan_id "
         "WHERE s.map_md5 = :map_md5 "
         "AND s.mode = :mode "
-        "AND s.status = 2 "
         "AND u.priv & 1",
     ]
+    if scope == "best" and mode < GameMode.RELAX_OSU:
+        # ordered by score: the best score of a player is status 3 if there is
+        # one (the play with the best pp is another), like on the leaderboard in game
+        query.append(
+            "AND s.status IN (2, 3) AND NOT (s.status = 2 AND EXISTS ("
+            "SELECT 1 FROM scores s2 WHERE s2.userid = s.userid AND s2.map_md5 = s.map_md5 "
+            "AND s2.mode = s.mode AND s2.status = 3))",
+        )
+    else:
+        query.append("AND s.status = 2")
     params: dict[str, object] = {
         "map_md5": bmap.md5,
         "mode": mode,
@@ -825,9 +834,9 @@ async def api_get_map_scores(
 
     if mods is not None:
         if strong_equality:
-            query.append("AND mods & :mods = :mods")
+            query.append("AND s.mods & :mods = :mods")
         else:
-            query.append("AND mods & :mods != 0")
+            query.append("AND s.mods & :mods != 0")
 
         params["mods"] = mods
 
@@ -838,7 +847,7 @@ async def api_get_map_scores(
     else:  # recent
         sort = "play_time"
 
-    query.append(f"ORDER BY {sort} DESC LIMIT :limit")
+    query.append(f"ORDER BY s.{sort} DESC, s.id LIMIT :limit")
     params["limit"] = limit
 
     rows = await app.state.services.database.fetch_all(" ".join(query), params)
