@@ -37,5 +37,8 @@ class Score(BaseModel):
     time_elapsed: int
     perfect: bool
 
-    # only for the gateway and the Discord bot: what was played in lazer
-    lazer: dict[str, Any] | None = None
+
+class MarkedScore(Score):
+    """For the gateway and the Discord bot, with what was played in lazer."""
+
+    lazer: dict[str, Any] | None

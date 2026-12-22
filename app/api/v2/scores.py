@@ -7,10 +7,11 @@ from fastapi import Depends
 from fastapi import status
 from fastapi.param_functions import Query
 
-from app.api.v1.api import sees_cheats
+from app.api.keys import sees_cheats
 from app.api.v2.common import responses
 from app.api.v2.common.responses import Failure
 from app.api.v2.common.responses import Success
+from app.api.v2.models.scores import MarkedScore
 from app.api.v2.models.scores import Score
 from app.constants.gamemodes import GameMode
 from app.constants.privileges import Privileges
@@ -53,10 +54,12 @@ async def get_all_scores(
         hide_cheats=not cheats,
     )
 
-    marks = await fetch_lazer_marks(rec["id"] for rec in scores) if cheats else {}
-    response = [
-        Score.from_mapping({**rec, "lazer": marks.get(rec["id"])}) for rec in scores
-    ]
+    response = [Score.from_mapping(rec) for rec in scores]
+    if cheats:
+        marks = await fetch_lazer_marks(rec["id"] for rec in scores)
+        response = [
+            MarkedScore.from_mapping({**rec, "lazer": marks.get(rec["id"])}) for rec in scores
+        ]
 
     return responses.success(
         content=response,
@@ -88,6 +91,8 @@ async def get_score(
             status_code=status.HTTP_404_NOT_FOUND,
         )
 
-    marks = await fetch_lazer_marks([score_id]) if cheats else {}
-    response = Score.from_mapping({**data, "lazer": marks.get(score_id)})
+    response = Score.from_mapping(data)
+    if cheats:
+        marks = await fetch_lazer_marks([score_id])
+        response = MarkedScore.from_mapping({**data, "lazer": marks.get(score_id)})
     return responses.success(response)

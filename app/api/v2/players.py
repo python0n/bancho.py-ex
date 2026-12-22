@@ -8,7 +8,7 @@ from fastapi import status
 from fastapi.param_functions import Query
 
 import app.state.sessions
-from app.api.v1.api import sees_cheats
+from app.api.keys import sees_cheats
 from app.api.v2.common import responses
 from app.api.v2.common.responses import Failure
 from app.api.v2.common.responses import Success

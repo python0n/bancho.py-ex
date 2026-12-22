@@ -24,6 +24,7 @@ import app.settings
 import app.state
 import app.usecases.performance
 import app.utils
+from app.api.keys import sees_cheats
 from app.constants import regexes
 from app.constants.gamemodes import GameMode
 from app.constants.mods import Mods
@@ -55,20 +56,6 @@ def is_internal_request(
 
     key = app.settings.INTERNAL_API_KEY
     return bool(key) and x_internal_key is not None and secrets.compare_digest(x_internal_key, key)
-
-
-def sees_cheats(
-    x_lazer_key: str | None = Header(None, include_in_schema=False),
-) -> bool:
-    """Only the lazer gateway and the Discord bot know the rankings for plays with cheats."""
-    import secrets
-
-    key = app.settings.LAZER_API_KEY
-    return (
-        bool(key)
-        and x_lazer_key is not None
-        and secrets.compare_digest(x_lazer_key.encode(), key.encode())
-    )
 
 
 def _hidden(priv: int, internal: bool) -> bool:
@@ -891,7 +878,7 @@ async def api_get_score_info(
             status_code=status.HTTP_404_NOT_FOUND,
         )
 
-    return ORJSONResponse({"status": "success", "score": score})
+    return ORJSONResponse({"status": "success", "score": _json_row(score)})
 
 
 @router.get("/get_replay")
