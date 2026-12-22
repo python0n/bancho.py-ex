@@ -30,10 +30,12 @@ class MetricsMiddleware(BaseHTTPMiddleware):
         host = request.headers.get("host", "<unknown-host>")
         url = f"{host}{request.url.path}"
 
-        log(
-            f"[{request.method}] {response.status_code} {url}{Ansi.RESET!r} | {Ansi.LBLUE!r}Request took: {magnitude_fmt_time(time_elapsed)}",
-            col,
-        )
+        # the lazer gateway asks every 5 seconds, that would be most of the log
+        if response.status_code != 200 or request.url.path != "/v1/lazer/online":
+            log(
+                f"[{request.method}] {response.status_code} {url}{Ansi.RESET!r} | {Ansi.LBLUE!r}Request took: {magnitude_fmt_time(time_elapsed)}",
+                col,
+            )
 
         response.headers["process-time"] = str(round(time_elapsed) / 1e6)
         return response

@@ -204,6 +204,10 @@ class IRCClient:
         # reuse their session to avoid duplicate entries in channel NAMES replies.
         # Tourney client sessions are only spectators, never the main session.
         existing = main_session(player.id)
+        if existing and existing.lazer:
+            # nothing sent to that session is read by anybody
+            existing.logout()
+            existing = None
         if existing:
             existing.irc_client = True
             self.owns_player = False
@@ -472,7 +476,8 @@ class IRCClient:
                     await self.add_queue(f":{NAME} 404 {self.player.name} {recipient} :{target.name} is silenced")
                     return
                 # a player loaded from sql has a token too, so check the session list
-                if main_session(target.id) is None:
+                session = main_session(target.id)
+                if session is None or session.lazer:
                     # offline players get it as mail on their next login, like in the game
                     from app.repositories import mail as mail_repo
                     await mail_repo.create(from_id=self.player.id, to_id=target.id, msg=msg)

@@ -28,6 +28,9 @@ class ScoreParams:
     nkatu: int | None = None
     nmiss: int | None = None
 
+    # speed of the play when it is not the one the mods say (DT and HT at any rate in lazer)
+    clock_rate: float | None = None
+
 
 class PerformanceRating(TypedDict):
     pp: float
@@ -98,6 +101,7 @@ def calculate_performances(
             n_geki=score.ngeki,
             n_katu=score.nkatu,
             n_misses=score.nmiss,
+            clock_rate=score.clock_rate,
         )
         result = calculator.performance(calc_bmap)
 

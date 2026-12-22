@@ -1,0 +1,116 @@
+"""Players of the lazer client on the list of online players.
+
+The gateway (tsg-lazer) sends everybody who is connected to it every few seconds and gets
+back who else is here. A lazer player is a session like any other, only nothing reads what
+is sent to it, so stable, the website and the Discord bot see them without knowing about lazer.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Any
+
+import app.packets
+import app.state
+from app.constants.gamemodes import GameMode
+from app.constants.mods import Mods
+from app.objects.player import Action
+from app.objects.player import Player
+
+ACTIONS = {
+    "idle": Action.Idle,
+    "afk": Action.Afk,
+    "playing": Action.Playing,
+    "editing": Action.Editing,
+    "modding": Action.Modding,
+    "testing": Action.Testing,
+    "watching": Action.Watching,
+    "lobby": Action.Lobby,
+    "multiplaying": Action.Multiplaying,
+}
+
+_lock = asyncio.Lock()
+
+
+def _ignore(data: bytes) -> None:
+    """There is no client that would read it."""
+
+
+async def _log_in(user_id: int) -> Player | None:
+    from app.api.ircserver.ircserver import main_session
+
+    sessions = app.state.sessions.players
+    player = await sessions.get_sql(id=user_id)
+    if player is None or player.restricted:
+        return None
+    player.lazer = True
+    player.enqueue = _ignore  # type: ignore[method-assign]
+    player.login_time = player.last_recv_time = time.time()
+    await player.stats_from_sql_full()
+    await player.relationships_from_sql()
+    current = main_session(user_id)
+    if current is not None:  # logged in somewhere else in the meantime
+        return current
+    sessions.append(player)
+    if app.metrics.enabled:
+        app.metrics.increment("ex_online_players")
+    if app.state.services.datadog:
+        app.state.services.datadog.increment("bancho.online_players")  # type: ignore[no-untyped-call]
+    sessions.enqueue(app.packets.user_presence(player) + app.packets.user_stats(player))
+    player.update_latest_activity_soon()
+    return player
+
+
+async def _map_md5(map_id: int) -> str:
+    if not map_id:
+        return ""
+    return await app.state.services.database.fetch_val(
+        "SELECT md5 FROM maps WHERE id = :id", {"id": map_id},
+    ) or ""
+
+
+async def _set_status(player: Player, action: Action, text: str, map_id: int, mode: int) -> None:
+    status = player.status
+    game_mode = GameMode(mode)
+    if (status.action, status.info_text, status.map_id, status.mode) == (action, text, map_id, game_mode):
+        return
+    md5 = status.map_md5 if status.map_id == map_id else await _map_md5(map_id)
+    if game_mode not in player.stats:
+        return
+    status.action, status.info_text, status.map_id = action, text, map_id
+    status.mode, status.map_md5, status.mods = game_mode, md5, Mods.NOMOD
+    app.state.sessions.players.enqueue(app.packets.user_stats(player))
+
+
+async def sync(online: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Make the sessions match who plays on lazer; returns the players who are elsewhere."""
+    from app.api.ircserver.ircserver import main_session
+
+    sessions = app.state.sessions.players
+    wanted = {entry["user_id"]: entry for entry in online}
+    async with _lock:
+        for player in list(sessions):
+            if player.lazer and player.id not in wanted:
+                player.logout()
+        for user_id, entry in wanted.items():
+            session = main_session(user_id) or await _log_in(user_id)
+            # what the game client shows matters more, the website chat or IRC shows nothing
+            if session is None or session.is_bot_client or session.client_details is not None:
+                continue
+            if session.lazer:
+                session.last_recv_time = time.time()
+            await _set_status(
+                session, ACTIONS[entry["action"]], entry["text"], entry["map_id"], entry["mode"],
+            )
+    return [
+        {
+            "id": player.id,
+            "action": player.status.action.name.lower(),
+            "text": player.status.info_text,
+            "map_id": player.status.map_id,
+            "mode": player.status.mode.as_vanilla,
+        }
+        for player in sessions
+        if not (player.lazer or player.is_bot_client or player.is_tourney_client or player.restricted)
+    ]

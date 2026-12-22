@@ -262,6 +262,7 @@ class Player:
         self.api_key = api_key
         self.irc_key = irc_key
         self.irc_client = irc_client
+        self.lazer = False  # plays on lazer, see usecases/lazer_presence.py
         # avoid enqueuing packets to bot accounts.
         if self.is_bot_client:
 

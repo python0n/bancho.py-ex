@@ -553,3 +553,62 @@ CREATE TABLE IF NOT EXISTS lazer_scores (
     CONSTRAINT fk_lazer_scores_score
         FOREIGN KEY (score_id) REFERENCES scores (id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
+
+# v5.29.0
+CREATE TABLE IF NOT EXISTS lazer_map_tags (
+    map_id INT NOT NULL,
+    userid INT NOT NULL,
+    tag_id INT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (map_id, userid, tag_id),
+    KEY idx_lazer_map_tags_user (userid)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS lazer_reports (
+    id INT NOT NULL AUTO_INCREMENT,
+    reporter INT NOT NULL,
+    reported INT NOT NULL,
+    target_type ENUM('user', 'comment', 'message') NOT NULL,
+    target_id BIGINT NOT NULL,
+    target_text VARCHAR(255) CHARACTER SET utf8mb4 NOT NULL DEFAULT '',
+    reason VARCHAR(32) NOT NULL,
+    comment VARCHAR(1000) CHARACTER SET utf8mb4 NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reviewed_at DATETIME NULL,
+    reviewed_by INT NULL,
+    note VARCHAR(255) CHARACTER SET utf8mb4 NULL,
+    PRIMARY KEY (id),
+    KEY idx_lazer_reports_open (reviewed_at, id),
+    KEY idx_lazer_reports_reporter (reporter, created_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS lazer_errors (
+    id INT NOT NULL AUTO_INCREMENT,
+    fingerprint CHAR(32) CHARACTER SET ascii NOT NULL,
+    type VARCHAR(200) CHARACTER SET utf8mb4 NOT NULL,
+    message VARCHAR(1000) CHARACTER SET utf8mb4 NOT NULL,
+    stack TEXT CHARACTER SET utf8mb4 NOT NULL,
+    context TEXT CHARACTER SET utf8mb4 NOT NULL,
+    first_version VARCHAR(64) NOT NULL,
+    version VARCHAR(64) NOT NULL,
+    `system` VARCHAR(128) CHARACTER SET utf8mb4 NOT NULL,
+    crash TINYINT(1) NOT NULL DEFAULT 0,
+    occurrences INT NOT NULL DEFAULT 1,
+    last_user INT NOT NULL,
+    first_seen DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_seen DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    state ENUM('open', 'fixed', 'ignored') NOT NULL DEFAULT 'open',
+    note VARCHAR(255) CHARACTER SET utf8mb4 NULL,
+    reviewed_by INT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY unique_lazer_errors_fingerprint (fingerprint),
+    KEY idx_lazer_errors_state (state, last_seen)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS lazer_error_users (
+    error_id INT NOT NULL,
+    userid INT NOT NULL,
+    PRIMARY KEY (error_id, userid),
+    CONSTRAINT fk_lazer_error_users_error
+        FOREIGN KEY (error_id) REFERENCES lazer_errors (id) ON DELETE CASCADE
+) ENGINE=InnoDB;

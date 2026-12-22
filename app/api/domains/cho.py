@@ -883,6 +883,11 @@ async def handle_osu_login_request(
         player.logout()
         player = None
 
+    if player and player.lazer and osu_version.stream != "tourney":
+        # plays on lazer too: from now on they are shown as playing here
+        player.logout()
+        player = None
+
     if player and osu_version.stream != "tourney":
         # check if the existing session is still active
         if (login_time - player.last_recv_time) < 10:
@@ -1244,6 +1249,12 @@ class StartSpectating(BasePacket):
             )
             return
 
+        if new_host.lazer:
+            player.enqueue(
+                app.packets.notification(f"{new_host.name} is playing on lazer and can't be spectated from here."),
+            )
+            return
+
         current_host = player.spectating
         if current_host:
             if current_host == new_host:
@@ -1395,7 +1406,8 @@ class SendPrivateMessage(BasePacket):
         if target is not app.state.sessions.bot:
             # target is not bot, send the message normally if online
             # a player loaded from sql has a token too, so check the session list
-            if app.state.sessions.players.get(id=target.id) is not None:
+            online = app.state.sessions.players.get(id=target.id)
+            if online is not None and not online.lazer:
                 target.send(msg, sender=player)
                 # players connected through IRC get it there too
                 irc = getattr(app.state.services, "irc", None)
@@ -1410,7 +1422,7 @@ class SendPrivateMessage(BasePacket):
                 # will receive the mail @ next login.
                 player.enqueue(
                     app.packets.notification(
-                        f"{target.name} is currently offline, but will "
+                        f"{target.name} is currently {'playing on lazer' if online else 'offline'}, but will "
                         "receive your messsage on their next login.",
                     ),
                 )

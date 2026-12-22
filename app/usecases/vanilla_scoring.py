@@ -184,6 +184,10 @@ async def _commit_vanilla_score_inner(score, *, pending_id: int | None = None, r
         ':client_flags, :user_id, :perfect, :checksum, 0, 0)'
     )
     final_stats = None
+    # a play from lazer with mods that do not count: kept, but never selected below
+    unranked = score.status == SubmissionStatus.UNRANKED
+    if unranked:
+        params['status'] = int(SubmissionStatus.UNRANKED)
 
     async with db.transaction():
         # Lock the user for the ENTIRE selection, insert, score status update,
@@ -228,7 +232,9 @@ async def _commit_vanilla_score_inner(score, *, pending_id: int | None = None, r
             # Same InnoDB transaction as scores, stats and rank-sync outbox.
             from app.usecases.vanilla_replay_links_preview import insert_replay_link
             await insert_replay_link(db, score.id, replay_intent)
-        if score.passed:
+        if unranked:
+            score.leaderboard_best = False
+        elif score.passed:
             # Include historical SUBMITTED plays: otherwise an old broken
             # status can continue to skew BEST/SCORE_BEST indefinitely.
             rows = await db.fetch_all(
@@ -282,7 +288,7 @@ async def _commit_vanilla_score_inner(score, *, pending_id: int | None = None, r
             total_hits=(int(stat['total_hits']) + score.n300 + score.n100 + score.n50
                         + (score.ngeki + score.nkatu if mode in (1,3) else 0)),
             max_combo=(max(int(stat['max_combo']), score.max_combo)
-                       if score.passed and bmap.has_leaderboard else int(stat['max_combo'])),
+                       if score.passed and not unranked and bmap.has_leaderboard else int(stat['max_combo'])),
             rscore=int(stat['rscore']), pp=int(stat['pp']), acc=float(stat['acc']),
         )
         for grade in ('xh', 'x', 'sh', 's', 'a'):
@@ -372,7 +378,7 @@ async def _commit_vanilla_score_inner(score, *, pending_id: int | None = None, r
         except Exception:
             score.prev_best = None
 
-    if score.passed and bmap.has_leaderboard:
+    if score.passed and not unranked and bmap.has_leaderboard:
         try:
             score.rank = await score.calculate_placement()
         except Exception:

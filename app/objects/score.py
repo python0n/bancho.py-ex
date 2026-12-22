@@ -73,6 +73,7 @@ class SubmissionStatus(IntEnum):
     SUBMITTED = 1
     BEST = 2
     SCORE_BEST = 3
+    UNRANKED = 4  # from lazer, with mods that do not count: seen in recent plays only
 
     def __repr__(self) -> str:
         return {
@@ -80,6 +81,7 @@ class SubmissionStatus(IntEnum):
             self.SUBMITTED: "Submitted",
             self.BEST: "Best",
             self.SCORE_BEST: "ScoreBest",
+            self.UNRANKED: "Unranked",
         }[self]
 
 
@@ -367,7 +369,11 @@ class Score:
         assert num_better_scores is not None
         return num_better_scores + 1
 
-    def calculate_performance(self, beatmap_id: int) -> tuple[float, float]:
+    def calculate_performance(
+        self,
+        beatmap_id: int,
+        clock_rate: float | None = None,
+    ) -> tuple[float, float]:
         """Calculate PP and star rating for our score."""
         mode_vn = self.mode.as_vanilla
 
@@ -381,6 +387,7 @@ class Score:
             n100=self.n100,
             n50=self.n50,
             nmiss=self.nmiss,
+            clock_rate=clock_rate,
         )
 
         result = app.usecases.performance.calculate_performances(

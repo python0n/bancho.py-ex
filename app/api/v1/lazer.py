@@ -12,8 +12,10 @@ import asyncio
 import base64
 import binascii
 import hashlib
+import html
 import json
 import secrets
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -32,13 +34,16 @@ from pydantic import Field
 import app.settings
 import app.state
 from app.api.v1.api import api_get_replay
+from app.constants.privileges import Privileges
 from app.logging import Ansi
 from app.logging import log
 from app.objects.beatmap import Beatmap
 from app.objects.beatmap import ensure_osu_file_is_available
 from app.objects.score import Score
 from app.repositories import users as users_repo
+from app.usecases import lazer_presence
 from app.usecases import passwords
+from app.usecases.notifications import notify
 from app.usecases.replay_approval import REPLAYS_PATH
 from app.usecases.replay_approval import ApprovalError
 from app.usecases.replay_approval import save_replay_score
@@ -437,10 +442,317 @@ async def lazer_friend(args: FriendRequest) -> dict[str, object]:
     return await lazer_friends(FriendsRequest(user_id=args.user_id))
 
 
+async def _blocks(user_id: int) -> dict[str, object]:
+    rows = await app.state.services.database.fetch_all(
+        "SELECT r.user2 id FROM relationships r INNER JOIN users u ON u.id = r.user2 "
+        "WHERE r.user1 = :user_id AND r.type = 'block' AND u.priv & 1",
+        {"user_id": user_id},
+    )
+    return {"blocks": [row["id"] for row in rows]}
+
+
+@router.post("/blocks")
+async def lazer_blocks(args: FriendsRequest) -> dict[str, object]:
+    return await _blocks(args.user_id)
+
+
+class BlockRequest(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+    blocked_id: int = Field(ge=2, le=2_147_483_647)
+    add: bool
+
+
+@router.post("/block")
+async def lazer_block(args: BlockRequest) -> dict[str, object]:
+    """Block or unblock a player; the same list as in stable."""
+    if args.user_id == args.blocked_id:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY)
+    players = app.state.sessions.players
+    player = await players.from_cache_or_sql(id=args.user_id)
+    blocked = await players.from_cache_or_sql(id=args.blocked_id)
+    if player is None or blocked is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    if players.get(id=args.user_id) is None:
+        await player.relationships_from_sql()
+    if args.add:
+        player.friends.discard(blocked.id)  # a player is either a friend or blocked
+        await player.add_block(blocked)
+    else:
+        await player.remove_block(blocked)
+    return await _blocks(args.user_id)
+
+
+# --- who is online --------------------------------------------------------
+
+
+class OnlinePlayer(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+    action: Literal[
+        "idle", "afk", "playing", "editing", "modding", "testing", "watching", "lobby", "multiplaying",
+    ] = "idle"
+    text: str = Field("", max_length=300)
+    map_id: int = Field(0, ge=0, le=2_147_483_647)
+    mode: int = Field(0, ge=0, le=3)
+
+
+class OnlineRequest(BaseModel):
+    online: list[OnlinePlayer] = Field(max_length=1000)
+
+
+@router.post("/online")
+async def lazer_online(args: OnlineRequest) -> dict[str, object]:
+    return {"online": await lazer_presence.sync([player.model_dump() for player in args.online])}
+
+
+# --- clans ----------------------------------------------------------------
+
+
+class ClanRequest(BaseModel):
+    clan_id: int = Field(0, ge=0, le=2_147_483_647)
+    tag: str = Field("", max_length=6)
+    mode: int = Field(0, ge=0, le=8)
+
+
+@router.post("/clan")
+async def lazer_clan(args: ClanRequest) -> dict[str, object]:
+    """A clan with its members, counted like on its page on the website."""
+    database = app.state.services.database
+    clan = await database.fetch_one(
+        "SELECT id, name, tag, owner, created_at FROM clans WHERE "
+        + ("id = :key" if args.clan_id else "tag = :key"),
+        {"key": args.clan_id or args.tag},
+    )
+    if clan is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    members = await database.fetch_all(
+        "SELECT u.id, u.name, u.country, u.priv, u.latest_activity, COALESCE(s.pp, 0) pp, "
+        "COALESCE(s.rscore, 0) rscore, COALESCE(s.plays, 0) plays FROM users u "
+        "LEFT JOIN stats s ON s.id = u.id AND s.mode = :mode "
+        "WHERE u.clan_id = :clan_id AND u.priv & 1 ORDER BY pp DESC, u.id LIMIT 200",
+        {"clan_id": clan["id"], "mode": args.mode},
+    )
+    total = await database.fetch_one(
+        "SELECT x.place FROM (SELECT c.id, RANK() OVER (ORDER BY COALESCE(SUM(s.pp), 0) DESC) place "
+        "FROM clans c LEFT JOIN users u ON u.clan_id = c.id "
+        "LEFT JOIN stats s ON s.id = u.id AND s.mode = :mode GROUP BY c.id) x WHERE x.id = :clan_id",
+        {"clan_id": clan["id"], "mode": args.mode},
+    )
+    return {
+        "id": clan["id"], "name": clan["name"], "tag": clan["tag"], "owner": clan["owner"],
+        "created_at": clan["created_at"].isoformat(),
+        "rank": total["place"] if total is not None else None,
+        "members": [
+            {**{key: row[key] for key in ("id", "name", "country", "priv", "latest_activity")},
+             "pp": int(row["pp"]), "rscore": int(row["rscore"]), "plays": int(row["plays"])}
+            for row in members
+        ],
+    }
+
+
+# --- tags of maps ---------------------------------------------------------
+
+
+class MapTagsRequest(BaseModel):
+    user_id: int = Field(0, ge=0, le=2_147_483_647)
+    map_ids: list[int] = Field(max_length=500)
+
+
+@router.post("/map_tags")
+async def lazer_map_tags(args: MapTagsRequest) -> dict[str, object]:
+    """Votes for tags of difficulties, and which ones are of the asking player."""
+    if not args.map_ids:
+        return {"tags": []}
+    rows = await app.state.services.database.fetch_all(
+        "SELECT t.map_id, t.tag_id, COUNT(*) votes, CAST(SUM(t.userid = :user_id) AS SIGNED) own "
+        "FROM lazer_map_tags t INNER JOIN users u ON u.id = t.userid "
+        "WHERE t.map_id IN :map_ids AND u.priv & 1 GROUP BY t.map_id, t.tag_id "
+        "ORDER BY votes DESC, t.tag_id",
+        {"user_id": args.user_id, "map_ids": args.map_ids},
+    )
+    return {
+        "tags": [
+            {"map_id": row["map_id"], "tag_id": row["tag_id"], "votes": row["votes"], "own": bool(row["own"])}
+            for row in rows
+        ],
+    }
+
+
+class TaggedSetsRequest(BaseModel):
+    tag_id: int = Field(ge=1, le=100_000)
+    limit: int = Field(50, ge=1, le=100)
+    offset: int = Field(0, ge=0, le=100_000)
+
+
+@router.post("/tagged_sets")
+async def lazer_tagged_sets(args: TaggedSetsRequest) -> dict[str, object]:
+    """Sets with a tag, most votes first."""
+    rows = await app.state.services.database.fetch_all(
+        "SELECT m.set_id, COUNT(*) votes FROM lazer_map_tags t INNER JOIN maps m ON m.id = t.map_id "
+        "INNER JOIN users u ON u.id = t.userid WHERE t.tag_id = :tag_id AND u.priv & 1 "
+        "GROUP BY m.set_id ORDER BY votes DESC, m.set_id DESC LIMIT :limit OFFSET :offset",
+        args.model_dump(),
+    )
+    return {"sets": [row["set_id"] for row in rows]}
+
+
+class MapTagRequest(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+    map_id: int = Field(ge=1, le=2_147_483_647)
+    tag_id: int = Field(ge=1, le=100_000)
+    add: bool
+
+
+async def _writer(user_id: int) -> users_repo.User:
+    """A player who may write something others will see."""
+    user = await users_repo.fetch_one(id=user_id)
+    if user is None or not user["priv"] & Privileges.UNRESTRICTED:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    if user["silence_end"] > time.time():
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="silenced")
+    return user
+
+
+@router.post("/map_tag")
+async def lazer_map_tag(args: MapTagRequest) -> dict[str, object]:
+    await _writer(args.user_id)
+    database = app.state.services.database
+    values = {"map_id": args.map_id, "user_id": args.user_id, "tag_id": args.tag_id}
+    if args.add:
+        # only somebody who passed the map knows what is in it
+        passed = await database.fetch_val(
+            "SELECT 1 FROM scores s INNER JOIN maps m ON m.md5 = s.map_md5 "
+            "WHERE m.id = :map_id AND s.userid = :user_id AND s.status > 0 LIMIT 1",
+            {"map_id": args.map_id, "user_id": args.user_id},
+        )
+        if not passed:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, detail="not_passed")
+        await database.execute(
+            "INSERT IGNORE INTO lazer_map_tags (map_id, userid, tag_id) VALUES (:map_id, :user_id, :tag_id)",
+            values,
+        )
+    else:
+        await database.execute(
+            "DELETE FROM lazer_map_tags WHERE map_id = :map_id AND userid = :user_id AND tag_id = :tag_id",
+            values,
+        )
+    return {}
+
+
+# --- what players send in: reports, errors of the game, screenshots -------
+
+
+class ReportRequest(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+    target_type: Literal["user", "comment", "message"]
+    target_id: int = Field(ge=1, le=9_223_372_036_854_775_807)
+    reason: str = Field(max_length=32)
+    comment: str = Field("", max_length=1000)
+
+
+@router.post("/report")
+async def lazer_report(args: ReportRequest) -> dict[str, object]:
+    """For the staff, they see it in the panel on the website (/ap/lazer)."""
+    user = await users_repo.fetch_one(id=args.user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    database = app.state.services.database
+    recent = await database.fetch_val(
+        "SELECT COUNT(*) FROM lazer_reports WHERE reporter = :user_id "
+        "AND created_at > NOW() - INTERVAL 1 HOUR",
+        {"user_id": args.user_id},
+    )
+    if recent >= 10:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS)
+    reported, text = 0, ""
+    if args.target_type == "user":
+        reported = await database.fetch_val("SELECT id FROM users WHERE id = :id", {"id": args.target_id}) or 0
+    elif args.target_type == "comment":
+        row = await database.fetch_one("SELECT userid, comment FROM comments WHERE id = :id", {"id": args.target_id})
+        if row is not None:
+            reported, text = row["userid"], row["comment"]
+    if not reported:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    await database.execute(
+        "INSERT INTO lazer_reports (reporter, reported, target_type, target_id, target_text, reason, comment) "
+        "VALUES (:reporter, :reported, :target_type, :target_id, :target_text, :reason, :comment)",
+        {
+            "reporter": args.user_id, "reported": reported, "target_type": args.target_type,
+            "target_id": args.target_id, "target_text": text, "reason": args.reason, "comment": args.comment,
+        },
+    )
+    log(f"{user['name']} reported player {reported} ({args.reason}).", Ansi.LYELLOW)
+    return {}
+
+
+class ErrorRequest(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+    fingerprint: str = Field(pattern=r"^[0-9a-f]{32}$")
+    type: str = Field(max_length=200)
+    message: str = Field("", max_length=1000)
+    stack: str = Field("", max_length=16_000)
+    context: str = Field("", max_length=4_000)
+    version: str = Field("", max_length=64)
+    system: str = Field("", max_length=128)
+    crash: bool = False
+
+
+@router.post("/error")
+async def lazer_error(args: ErrorRequest) -> dict[str, object]:
+    """The same error is one row, however many times and to however many players it happens."""
+    database = app.state.services.database
+    values = args.model_dump()
+    async with database.transaction():
+        await database.execute(
+            "INSERT INTO lazer_errors (fingerprint, type, message, stack, context, version, first_version, "
+            "`system`, crash, last_user) VALUES (:fingerprint, :type, :message, :stack, :context, :version, "
+            ":version, :system, :crash, :user_id) ON DUPLICATE KEY UPDATE occurrences = occurrences + 1, "
+            # back after it was marked as fixed, in a version that should not have it
+            "state = IF(state = 'fixed' AND version <> VALUES(version), 'open', state), "
+            "message = VALUES(message), stack = VALUES(stack), context = VALUES(context), "
+            "version = VALUES(version), `system` = VALUES(`system`), crash = crash OR VALUES(crash), "
+            "last_user = VALUES(last_user), last_seen = NOW()",
+            values,
+        )
+        await database.execute(
+            "INSERT IGNORE INTO lazer_error_users (error_id, userid) "
+            "SELECT id, :user_id FROM lazer_errors WHERE fingerprint = :fingerprint",
+            {"user_id": args.user_id, "fingerprint": args.fingerprint},
+        )
+    return {}
+
+
+class ScreenshotRequest(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+    image: str = Field(max_length=6 * 1024 * 1024)
+
+
+@router.post("/screenshot")
+async def lazer_screenshot(args: ScreenshotRequest) -> dict[str, object]:
+    """Kept together with the ones from stable, under the same kind of address."""
+    await _writer(args.user_id)
+    try:
+        image = base64.b64decode(args.image, validate=True)
+    except binascii.Error as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY) from e
+    if len(image) > 4 * 1024 * 1024 or image[:3] != b"\xff\xd8\xff" or image[-2:] != b"\xff\xd9":
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY)
+    redis = app.state.services.redis
+    key = f"bancho:lazer:screenshots:{args.user_id}"
+    if await redis.incr(key) == 1:
+        await redis.expire(key, 3600)
+    elif int(await redis.get(key) or 0) > 30:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS)
+    while (path := SCREENSHOTS_PATH / f"{secrets.token_urlsafe(6)}.jpeg").exists():
+        pass
+    await asyncio.to_thread(path.write_bytes, image)
+    return {"url": f"https://osu.{app.settings.DOMAIN}/ss/{path.name}"}
+
+
 # --- maps -----------------------------------------------------------------
 
 BSS_SET_ID_MIN = 1_073_741_824
 BEATMAPS_PATH = Path.cwd() / ".data/osu"
+SCREENSHOTS_PATH = Path.cwd() / ".data/ss"
 
 
 class MapFileRequest(BaseModel):
@@ -554,6 +866,69 @@ async def lazer_comments(args: CommentsRequest) -> dict[str, object]:
     return {"comments": [dict(row) for row in rows]}
 
 
+class CommentRequest(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+    set_id: int = Field(ge=1, le=2_147_483_647)
+    message: str = Field(min_length=1, max_length=80)
+
+
+@router.post("/comment")
+async def lazer_comment(args: CommentRequest) -> dict[str, object]:
+    """A comment under a set: the website has them per difficulty, so it goes to the hardest one."""
+    user = await _writer(args.user_id)
+    # saved the way the website does it
+    message = html.escape(" ".join(args.message.split()), quote=False)
+    if not message or len(message) > 80:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY)
+    database = app.state.services.database
+    recent = await database.fetch_val(
+        "SELECT COUNT(*) FROM comments WHERE userid = :user_id AND comment = :comment "
+        "AND target_id IN (SELECT id FROM maps WHERE set_id = :set_id)",
+        {"user_id": args.user_id, "comment": message, "set_id": args.set_id},
+    )
+    redis = app.state.services.redis
+    key = f"bancho:lazer:comments:{args.user_id}"
+    if recent or (await redis.incr(key)) > 10:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS)
+    await redis.expire(key, 300)
+    bmap = await database.fetch_one(
+        "SELECT m.id, m.artist, m.title, m.version, b.owner_id FROM maps m "
+        "LEFT JOIN bss_sets b ON b.set_id = m.set_id WHERE m.set_id = :set_id "
+        "ORDER BY m.diff DESC, m.id LIMIT 1",
+        {"set_id": args.set_id},
+    )
+    if bmap is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    comment_id = await database.execute(
+        "INSERT INTO comments (target_id, target_type, userid, time, comment) "
+        "VALUES (:map_id, 'map', :user_id, 0, :comment)",
+        {"map_id": bmap["id"], "user_id": args.user_id, "comment": message},
+    )
+    if bmap["owner_id"] and args.set_id >= BSS_SET_ID_MIN and bmap["owner_id"] != args.user_id:
+        await notify(
+            bmap["owner_id"], "map_comment",
+            {"user": user["name"], "map": f"{bmap['artist']} - {bmap['title']} [{bmap['version']}]"},
+            f"/b/{bmap['id']}",
+        )
+    return {"id": comment_id}
+
+
+class CommentDeleteRequest(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+    comment_id: int = Field(ge=1, le=2_147_483_647)
+
+
+@router.post("/comment_delete")
+async def lazer_comment_delete(args: CommentDeleteRequest) -> dict[str, object]:
+    """Only their own."""
+    values = {"comment_id": args.comment_id, "user_id": args.user_id}
+    where = "FROM comments WHERE id = :comment_id AND userid = :user_id"
+    if await app.state.services.database.fetch_val(f"SELECT 1 {where}", values) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    await app.state.services.database.execute(f"DELETE {where}", values)
+    return {}
+
+
 # --- saving scores --------------------------------------------------------
 
 
@@ -580,6 +955,10 @@ class SubmitRequest(BaseModel):
     replay: str | None = None
     # played with cheat mods of the TSG client, for separate rankings
     cheat: bool = False
+    # False with mods that do not count: no pp, not on leaderboards
+    ranked: bool = True
+    # only for DT and HT at a speed of their own
+    speed: float | None = Field(None, ge=0.5, le=2.0)
     # the score as lazer sees it, kept next to the stable numbers
     lazer: dict[str, Any] = Field(default_factory=dict)
 
@@ -612,7 +991,7 @@ async def lazer_submit(args: SubmitRequest) -> dict[str, object]:
         result = await save_replay_score(
             player, bmap, row, replay,
             played_at=datetime.now(), length_ms=args.time_elapsed, passed=args.passed,
-            cheat=args.cheat,
+            cheat=args.cheat, unranked=not args.ranked, speed=args.speed,
         )
     except ApprovalError as e:
         # 409: this play is already saved
@@ -626,7 +1005,10 @@ async def lazer_submit(args: SubmitRequest) -> dict[str, object]:
             {
                 "score_id": score_id,
                 "total_score": int(args.lazer.get("total_score") or 0),
-                "data": json.dumps(args.lazer, separators=(",", ":")),
+                "data": json.dumps(
+                    args.lazer | ({"speed": args.speed} if args.speed else {}),
+                    separators=(",", ":"),
+                ),
             },
         )
     except Exception as e:

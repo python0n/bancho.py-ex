@@ -75,6 +75,7 @@ async def recalculate_score(
             n100=score["n100"],
             n50=score["n50"],
             n_misses=score["nmiss"],
+            clock_rate=score["speed"],  # DT and HT at any rate in lazer
         )
         attrs = calculator.performance(beatmap)
 
@@ -202,7 +203,9 @@ async def recalculate_mode_scores(mode: GameMode, ctx: Context) -> None:
             SELECT scores.id, scores.mode, scores.mods, scores.map_md5,
               scores.pp, scores.acc, scores.max_combo,
               scores.ngeki, scores.n300, scores.nkatu, scores.n100, scores.n50, scores.nmiss,
-              maps.id as `map_id`
+              maps.id as `map_id`,
+              (SELECT CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(l.data, '$.speed')), 'null') AS DOUBLE)
+               FROM lazer_scores l WHERE l.score_id = scores.id) AS `speed`
             FROM scores
             INNER JOIN maps ON scores.map_md5 = maps.md5
             WHERE scores.status IN (2, 3)

@@ -193,6 +193,8 @@ async def save_replay_score(
     osr_file: Path | None = None,
     passed: bool = True,
     cheat: bool = False,
+    unranked: bool = False,
+    speed: float | None = None,
 ) -> dict[str, Any]:
     """Save a score with its replay.
 
@@ -202,6 +204,10 @@ async def save_replay_score(
     `cheat` is a play with the cheat mods of the TSG client. It goes to
     rankings of its own and gives no medals, announcements or notifications.
     pp counts as if there were no cheats, only the usual mods matter.
+
+    `unranked` is a play with mods of lazer that do not count: it is kept and
+    counted as a play, but gives no pp and is never the best on a map.
+    `speed` is set for DT and HT at another speed than 1.5x and 0.75x.
     """
     from app.api.domains.osu import _fmt_mods_for_announce
     from app.api.domains.osu import _is_ranked_for_first_places
@@ -247,6 +253,8 @@ async def save_replay_score(
     score.time_elapsed = length_ms
     score.pp, score.sr = 0.0, 0.0
     score.status = SubmissionStatus.SUBMITTED if passed else SubmissionStatus.FAILED
+    if passed and unranked:
+        score.status = SubmissionStatus.UNRANKED
 
     # stats of an offline player are not in memory
     if mode not in player.stats:
@@ -266,17 +274,17 @@ async def save_replay_score(
 
         score.acc = score.calculate_accuracy()
 
-        if await ensure_osu_file_is_available(bmap.id, expected_md5=bmap.md5):
+        if not unranked and await ensure_osu_file_is_available(bmap.id, expected_md5=bmap.md5):
             try:
-                score.pp, score.sr = score.calculate_performance(bmap.id)
+                score.pp, score.sr = score.calculate_performance(bmap.id, clock_rate=speed)
             except Exception as e:
                 log(f"[replay-approve] pp calc failed for map {bmap.id}: {e}", Ansi.LYELLOW)
                 score.pp, score.sr = 0.0, 0.0
         score.pp = pp_to_float(score.pp)
 
-        if score.passed:
+        if score.passed and not unranked:
             await score.calculate_status()
-        if score.passed and bmap.status != RankedStatus.Pending:
+        if score.passed and not unranked and bmap.status != RankedStatus.Pending:
             score.rank = await score.calculate_placement()
 
         # who holds #1 before this score is saved (for the bell of the player who loses it)
@@ -446,7 +454,7 @@ async def save_replay_score(
             "total_hits": stats.total_hits,
         }
 
-        if score.passed and bmap.has_leaderboard:
+        if score.passed and not unranked and bmap.has_leaderboard:
             if score.max_combo > stats.max_combo:
                 stats.max_combo = score.max_combo
                 updates["max_combo"] = stats.max_combo
@@ -566,7 +574,7 @@ async def save_replay_score(
         "submission_status": int(score.status),
         "map_rank": score.rank,
         "player_rank": stats.rank,
-        "medals": await _unlock_medals(score) if from_lazer and not cheat else [],
+        "medals": await _unlock_medals(score) if from_lazer and not cheat and not unranked else [],
     }
 
 
