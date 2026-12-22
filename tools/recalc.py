@@ -27,6 +27,8 @@ try:
     import app.settings
     import app.state.services
     from app.constants.gamemodes import GameMode
+    from app.usecases.relax_speed import needs_other_map
+    from app.usecases.relax_speed import relax_at_speed
     from app.constants.mods import Mods
     from app.constants.privileges import Privileges
     from app.objects.beatmap import ensure_osu_file_is_available
@@ -65,9 +67,14 @@ async def recalculate_score(
             beatmap = Beatmap(path=str(beatmap_path))
             ctx.beatmaps[score["map_id"]] = beatmap
 
+        vanilla_mode, mods, bonus = GameMode(score["mode"]).as_vanilla, score["mods"], 1.0
+        if needs_other_map(vanilla_mode, mods, score["speed"]):
+            changed_map, mods, bonus = relax_at_speed(str(beatmap_path), mods, score["speed"])
+            beatmap = Beatmap(**changed_map)
+
         calculator = Calculator(
-            mode=GameMode(score["mode"]).as_vanilla,
-            mods=score["mods"],
+            mode=vanilla_mode,
+            mods=mods,
             combo=score["max_combo"],
             n_geki=score["ngeki"],  # Mania 320s
             n300=score["n300"],
@@ -79,7 +86,7 @@ async def recalculate_score(
         )
         attrs = calculator.performance(beatmap)
 
-        new_pp: float = attrs.pp
+        new_pp: float = attrs.pp * bonus
         if math.isnan(new_pp) or math.isinf(new_pp) or new_pp > 9999.0:
             new_pp = 0.0
 

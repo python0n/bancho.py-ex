@@ -9,6 +9,8 @@ from akatsuki_pp_py import Beatmap
 from akatsuki_pp_py import Calculator
 
 from app.constants.mods import Mods
+from app.usecases.relax_speed import needs_other_map
+from app.usecases.relax_speed import relax_at_speed
 
 
 @dataclass
@@ -90,9 +92,14 @@ def calculate_performances(
             if score.mods & Mods.NIGHTCORE:
                 score.mods |= Mods.DOUBLETIME
 
+        beatmap, mods, bonus = calc_bmap, score.mods or 0, 1.0
+        if score.clock_rate and needs_other_map(score.mode, mods, score.clock_rate):
+            changed_map, mods, bonus = relax_at_speed(osu_file_path, mods, score.clock_rate)
+            beatmap = Beatmap(**changed_map)
+
         calculator = Calculator(
             mode=score.mode,
-            mods=score.mods or 0,
+            mods=mods,
             combo=score.combo,
             acc=score.acc,
             n300=score.n300,
@@ -103,9 +110,9 @@ def calculate_performances(
             n_misses=score.nmiss,
             clock_rate=score.clock_rate,
         )
-        result = calculator.performance(calc_bmap)
+        result = calculator.performance(beatmap)
 
-        pp = result.pp
+        pp = result.pp * bonus
 
         if math.isnan(pp) or math.isinf(pp):
             # TODO: report to logserver

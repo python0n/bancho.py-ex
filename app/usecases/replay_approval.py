@@ -546,13 +546,20 @@ async def save_replay_score(
     ):
         announce_chan = app.state.sessions.channels.get_by_name("#announce")
         if announce_chan is not None:
+            # the same words as for a play from stable: the Discord bot reads them
+            by_score = score.mode < GameMode.RELAX_OSU and not performance.endswith("score")
             ann = [
                 f"\x01ACTION achieved #1 on {bmap.embed}",
-                f"with {score.acc:.2f}% for {performance}"
+                f"with {f'{score.score:,} score, ' if by_score else ''}{score.acc:.2f}% for {performance}"
                 f"{'' if from_lazer else ' (uploaded replay)'}.",
             ]
             if score.mods:
                 ann.insert(1, f"+{_fmt_mods_for_announce(score.mods)}")
+            if previous_first and previous_first["id"] != player.id:
+                ann.append(
+                    f"(Previous #1: [https://osu.{app.settings.DOMAIN}/u/"
+                    f"{previous_first['id']} {previous_first['name']}])",
+                )
             announce_chan.send(" ".join(ann), sender=player, to_self=True)
 
     from app.usecases.notifications import notify
