@@ -1,5 +1,6 @@
-"""Saving a replay that a player uploaded on the website, after an admin
-accepted it in Shiina's admin panel (/ap/replays).
+"""Saving a score that did not come from the stable client: a replay uploaded on
+the website, after an admin accepted it in Shiina's admin panel (/ap/replays),
+or a play sent by the lazer gateway.
 
 The score goes through the same steps as a score sent from the game: mode with
 Relax/Autopilot, accuracy, pp, best score status (pp best and score best),
@@ -150,11 +151,6 @@ def _pending_file(osr_path: str) -> Path:
 
 
 async def approve_pending_replay(pending_id: int) -> dict[str, Any]:
-    from app.api.domains.osu import _fmt_mods_for_announce
-    from app.api.domains.osu import _is_ranked_for_first_places
-    from app.api.domains.osu import pp_to_db
-    from app.api.domains.osu import pp_to_float
-
     db = app.state.services.database
 
     row = await db.fetch_one(
@@ -178,7 +174,39 @@ async def approve_pending_replay(pending_id: int) -> dict[str, Any]:
     osr_bytes = osr_file.read_bytes()
     # parsing can take a moment on a long replay: keep the server responsive
     played_at, length_ms = await asyncio.to_thread(parse_osr_times, osr_bytes)
-    osr_bytes = replay_frames(osr_bytes)
+    return await save_replay_score(
+        player, bmap, dict(row), replay_frames(osr_bytes),
+        played_at=played_at, length_ms=length_ms,
+        pending_id=pending_id, osr_file=osr_file,
+    )
+
+
+async def save_replay_score(
+    player: Any,
+    bmap: Beatmap,
+    row: dict[str, Any],
+    osr_bytes: bytes | None,
+    *,
+    played_at: datetime | None,
+    length_ms: int,
+    pending_id: int | None = None,
+    osr_file: Path | None = None,
+    passed: bool = True,
+) -> dict[str, Any]:
+    """Save a score with its replay.
+
+    An uploaded replay comes with `pending_id` and `osr_file`. Without them it
+    is a play from lazer; only such a play may be a failed one (no replay then).
+    """
+    from app.api.domains.osu import _fmt_mods_for_announce
+    from app.api.domains.osu import _is_ranked_for_first_places
+    from app.api.domains.osu import pp_to_db
+    from app.api.domains.osu import pp_to_float
+
+    db = app.state.services.database
+    from_lazer = pending_id is None
+    if passed and not osr_bytes:
+        raise ApprovalError("no_replay", "A passed play needs a replay.", 422)
 
     mods = Mods(int(row["mods"]))
     mode_vn = int(row["mode"])
@@ -202,14 +230,14 @@ async def approve_pending_replay(pending_id: int) -> dict[str, Any]:
     score.nkatu = int(row["nkatu"])
     score.perfect = bool(row["perfect"])
     score.grade = Grade.from_str(row["grade"] or "N")
-    score.passed = True
+    score.passed = passed
     score.client_checksum = row["replay_md5"]
     score.client_flags = ClientFlags(0)
     score.server_time = played_at or datetime.now()
     score.client_time = score.server_time
     score.time_elapsed = length_ms
     score.pp, score.sr = 0.0, 0.0
-    score.status = SubmissionStatus.SUBMITTED
+    score.status = SubmissionStatus.SUBMITTED if passed else SubmissionStatus.FAILED
 
     # stats of an offline player are not in memory
     if mode not in player.stats:
@@ -232,8 +260,9 @@ async def approve_pending_replay(pending_id: int) -> dict[str, Any]:
                 score.pp, score.sr = 0.0, 0.0
         score.pp = pp_to_float(score.pp)
 
-        await score.calculate_status()
-        if bmap.status != RankedStatus.Pending:
+        if score.passed:
+            await score.calculate_status()
+        if score.passed and bmap.status != RankedStatus.Pending:
             score.rank = await score.calculate_placement()
 
         # who holds #1 before this score is saved (for the bell of the player who loses it)
@@ -285,21 +314,25 @@ async def approve_pending_replay(pending_id: int) -> dict[str, Any]:
             from app.usecases.vanilla_replay_links_preview import (
                 make_replay_intent, finalize_linked_replay,
             )
-            if len(osr_bytes) < 24:
-                raise ApprovalError("invalid_replay", "Approved replay is too short.", 422)
-            _manual_staged = await asyncio.to_thread(stage_vanilla_replay, 
-                REPLAYS_PATH, score.client_checksum, osr_bytes,
-            )
-            _manual_intent = await asyncio.to_thread(make_replay_intent, 
-                _manual_staged, score.client_checksum, osr_bytes,
-            )
+            _manual_staged = _manual_intent = None
+            if score.passed:
+                if len(osr_bytes) < 24:
+                    raise ApprovalError("invalid_replay", "Approved replay is too short.", 422)
+                _manual_staged = await asyncio.to_thread(stage_vanilla_replay, 
+                    REPLAYS_PATH, score.client_checksum, osr_bytes,
+                )
+                _manual_intent = await asyncio.to_thread(make_replay_intent, 
+                    _manual_staged, score.client_checksum, osr_bytes,
+                )
             try:
                 _vanilla_prev_stats = await commit_vanilla_score(
                     score, pending_id=pending_id, replay_intent=_manual_intent,
+                    announce_global_rank=from_lazer,
                 )
             except DuplicateVanillaScore as exc:
                 # Known SQL duplicate: neither this score nor link was committed.
-                await asyncio.to_thread(_manual_staged.discard)
+                if _manual_staged is not None:
+                    await asyncio.to_thread(_manual_staged.discard)
                 raise ApprovalError("duplicate", str(exc), 409) from exc
             # For other exceptions, SQL COMMIT might already have succeeded:
             # retain the durable stage for linked recovery. Do not discard.
@@ -337,13 +370,16 @@ async def approve_pending_replay(pending_id: int) -> dict[str, Any]:
                         keys,
                     )
                 score.id = await db.execute(insert_sql, params)
-                await db.execute(
-                    "UPDATE pending_replays SET status = 1, reviewed_at = NOW(), "
-                    "score_id = :score_id WHERE id = :id",
-                    {"score_id": score.id, "id": pending_id},
-                )
+                if pending_id is not None:
+                    await db.execute(
+                        "UPDATE pending_replays SET status = 1, reviewed_at = NOW(), "
+                        "score_id = :score_id WHERE id = :id",
+                        {"score_id": score.id, "id": pending_id},
+                    )
 
-    if score.mode < GameMode.RELAX_OSU:
+    if not score.passed:
+        pass  # no replay to keep, like after a failed play in stable
+    elif score.mode < GameMode.RELAX_OSU:
         # COMMIT already succeeded; durable staged copy is recoverable by
         # vanilla_replay_links even if this process crashes right here.
         try:
@@ -357,8 +393,11 @@ async def approve_pending_replay(pending_id: int) -> dict[str, Any]:
     else:
         # RX/AP: preserve production publication behavior; separate risk remains.
         try:
-            (REPLAYS_PATH / f"{score.id}.osr").write_bytes(osr_bytes)
-            osr_file.unlink()
+            await asyncio.to_thread(
+                (REPLAYS_PATH / f"{score.id}.osr").write_bytes, osr_bytes,
+            )
+            if osr_file is not None:
+                osr_file.unlink()
         except OSError as e:
             log(f"[replay-approve] could not save the replay of {score.id}: {e}", Ansi.LRED)
 
@@ -393,7 +432,7 @@ async def approve_pending_replay(pending_id: int) -> dict[str, Any]:
             "total_hits": stats.total_hits,
         }
 
-        if bmap.has_leaderboard:
+        if score.passed and bmap.has_leaderboard:
             if score.max_combo > stats.max_combo:
                 stats.max_combo = score.max_combo
                 updates["max_combo"] = stats.max_combo
@@ -462,8 +501,10 @@ async def approve_pending_replay(pending_id: int) -> dict[str, Any]:
     if bmap.status == RankedStatus.Loved and score.mode < GameMode.RELAX_OSU:
         performance = f"{score.score:,} score"
 
-    if player.is_online:
+    if player.is_online and score.passed:
         text = f"Your replay on {bmap.full_name} was accepted"
+        if from_lazer:
+            text = f"Your lazer score on {bmap.full_name} was saved"
         if score.leaderboard_best and bmap.has_leaderboard and score.rank:
             text += f": #{score.rank} ({performance})"
         player.enqueue(app.packets.notification(text + "."))
@@ -481,7 +522,8 @@ async def approve_pending_replay(pending_id: int) -> dict[str, Any]:
         if announce_chan is not None:
             ann = [
                 f"\x01ACTION achieved #1 on {bmap.embed}",
-                f"with {score.acc:.2f}% for {performance} (uploaded replay).",
+                f"with {score.acc:.2f}% for {performance}"
+                f"{'' if from_lazer else ' (uploaded replay)'}.",
             ]
             if score.mods:
                 ann.insert(1, f"+{_fmt_mods_for_announce(score.mods)}")
@@ -489,11 +531,12 @@ async def approve_pending_replay(pending_id: int) -> dict[str, Any]:
 
     from app.usecases.notifications import notify
     from app.usecases.notifications import notify_first_place_lost
-    await notify(player.id, "replay_accepted", {"map": bmap.full_name, "pp": round(score.pp, 2)}, f"/scores/{score.id}")
+    if not from_lazer:
+        await notify(player.id, "replay_accepted", {"map": bmap.full_name, "pp": round(score.pp, 2)}, f"/scores/{score.id}")
     await notify_first_place_lost(previous_first, player.id, player.name, bmap)
 
     log(
-        f"[replay-approve] pending {pending_id} -> score {score.id} "
+        f"[replay-approve] {'lazer' if from_lazer else f'pending {pending_id}'} -> score {score.id} "
         f"({player.name}, {score.mode!r}, {score.pp:.2f}pp, status {score.status!r}, "
         f"rank {stats.rank} was {prev_rank})",
         Ansi.LGREEN,

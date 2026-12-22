@@ -94,6 +94,8 @@ INTERNAL_API_KEY = os.environ.get("INTERNAL_API_KEY", "")
 
 # shared secret of the lazer gateway (tsg-lazer); empty = the gateway is off
 LAZER_API_KEY = os.environ.get("LAZER_API_KEY", "")
+# whether the gateway may save scores, not only read them
+LAZER_SCORES = read_bool(os.environ.get("LAZER_SCORES", "false"))
 
 with open("pyproject.toml", "rb") as f:
     VERSION = tomllib.load(f)["tool"]["poetry"]["version"]

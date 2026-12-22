@@ -1,4 +1,4 @@
-"""Accounts for the lazer gateway (tsg-lazer).
+"""Accounts, scores and maps for the lazer gateway (tsg-lazer).
 
 The gateway never sees password hashes and has no database access: it sends
 what the player typed (md5, like the stable client) and gets back a few
@@ -8,8 +8,15 @@ everything it passes on, and requests carrying it are refused here.
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import binascii
 import hashlib
+import json
 import secrets
+from datetime import datetime
+from pathlib import Path
+from typing import Any
 from typing import Literal
 
 from fastapi import APIRouter
@@ -23,8 +30,14 @@ from pydantic import Field
 
 import app.settings
 import app.state
+from app.logging import Ansi
+from app.logging import log
+from app.objects.beatmap import Beatmap
+from app.objects.beatmap import ensure_osu_file_is_available
 from app.repositories import users as users_repo
 from app.usecases import passwords
+from app.usecases.replay_approval import ApprovalError
+from app.usecases.replay_approval import save_replay_score
 
 
 def only_gateway(
@@ -106,7 +119,10 @@ async def lazer_account(args: AccountRequest) -> dict[str, object]:
 SCORE_COLUMNS = (
     "s.id, s.userid, s.score, s.pp, s.acc, s.max_combo, s.mods, s.n300, s.n100, "
     "s.n50, s.nmiss, s.ngeki, s.nkatu, s.grade, s.status, s.mode, s.play_time, "
-    "s.time_elapsed, s.perfect"
+    "s.time_elapsed, s.perfect, "
+    # the mods as picked in lazer, null for a score from stable
+    "(SELECT JSON_EXTRACT(l.data, '$.mods') FROM lazer_scores l WHERE l.score_id = s.id) "
+    "lazer_mods"
 )
 MAP_COLUMNS = (
     "b.id map_id, b.set_id, b.status map_status, b.md5, b.artist, b.title, b.version, "
@@ -255,3 +271,147 @@ async def lazer_profile_counts(args: ProfileRequest) -> dict[str, object]:
         params,
     )
     return {"counts": counts, "months": [dict(row) for row in months]}
+
+
+# --- maps -----------------------------------------------------------------
+
+BSS_SET_ID_MIN = 1_073_741_824
+BEATMAPS_PATH = Path.cwd() / ".data/osu"
+
+
+class MapFileRequest(BaseModel):
+    md5: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+@router.post("/map_file")
+async def lazer_map_file(args: MapFileRequest) -> dict[str, object]:
+    """The exact version of a map a play was made on; adds the map if it is new here."""
+    bmap = await Beatmap.from_md5(args.md5)
+    if bmap is None or not await ensure_osu_file_is_available(bmap.id, expected_md5=bmap.md5):
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    content = await asyncio.to_thread((BEATMAPS_PATH / f"{bmap.id}.osu").read_bytes)
+    if hashlib.md5(content).hexdigest() != args.md5:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    return {
+        "id": bmap.id,
+        "status": int(bmap.status),
+        "mode": int(bmap.mode),
+        "osu": base64.b64encode(content).decode(),
+    }
+
+
+class BssMapsRequest(BaseModel):
+    set_id: int | None = Field(None, ge=BSS_SET_ID_MIN, le=2_147_483_647)
+    query: str = Field("", max_length=100)
+    mode: int | None = Field(None, ge=0, le=3)
+    limit: int = Field(200, ge=1, le=500)
+
+
+@router.post("/bss_maps")
+async def lazer_bss_maps(args: BssMapsRequest) -> dict[str, object]:
+    """Maps uploaded to this server; no mirror knows them."""
+    where = "b.set_id >= :first"
+    params: dict[str, object] = {"first": BSS_SET_ID_MIN, "limit": args.limit}
+    if args.set_id is not None:
+        where += " AND b.set_id = :set_id"
+        params["set_id"] = args.set_id
+    if args.mode is not None:
+        where += " AND b.mode = :mode"
+        params["mode"] = args.mode
+    for i, word in enumerate(args.query.split()[:8]):
+        word = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        where += (
+            f" AND CONCAT_WS(' ', b.artist, b.title, b.creator, b.version) LIKE :word{i}"
+        )
+        params[f"word{i}"] = f"%{word}%"
+    rows = await app.state.services.database.fetch_all(
+        f"SELECT {MAP_COLUMNS} FROM maps b WHERE {where} "
+        "ORDER BY b.set_id DESC, b.diff, b.id LIMIT :limit",
+        params,
+    )
+    return {"maps": [dict(row) for row in rows]}
+
+
+# --- saving scores --------------------------------------------------------
+
+
+class SubmitRequest(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+    map_md5: str = Field(pattern=r"^[0-9a-f]{32}$")
+    mode: int = Field(ge=0, le=3)
+    mods: int = Field(ge=0, le=2_147_483_647)
+    passed: bool
+    score: int = Field(ge=0, le=2_147_483_647)
+    max_combo: int = Field(ge=0, le=100_000)
+    n300: int = Field(ge=0, le=100_000)
+    n100: int = Field(ge=0, le=100_000)
+    n50: int = Field(ge=0, le=100_000)
+    ngeki: int = Field(ge=0, le=100_000)
+    nkatu: int = Field(ge=0, le=100_000)
+    nmiss: int = Field(ge=0, le=100_000)
+    perfect: bool
+    grade: Literal["XH", "X", "SH", "S", "A", "B", "C", "D", "F"]
+    time_elapsed: int = Field(ge=0, le=86_400_000)
+    # one per play, so the same play is never saved twice
+    checksum: str = Field(pattern=r"^[0-9a-f]{32}$")
+    # compressed frames, the same bytes stable sends; only for passed plays
+    replay: str | None = None
+    # the score as lazer sees it, kept next to the stable numbers
+    lazer: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/submit")
+async def lazer_submit(args: SubmitRequest) -> dict[str, object]:
+    if not app.settings.LAZER_SCORES:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    db = app.state.services.database
+    player = await app.state.sessions.players.from_cache_or_sql(id=args.user_id)
+    if player is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    bmap = await Beatmap.from_md5(args.map_md5)
+    if bmap is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+
+    try:
+        replay = base64.b64decode(args.replay, validate=True) if args.replay else None
+    except binascii.Error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY) from None
+
+    row = args.model_dump(
+        include={
+            "mode", "mods", "score", "max_combo", "n300", "n100", "n50",
+            "ngeki", "nkatu", "nmiss", "perfect", "grade",
+        },
+    ) | {"replay_md5": args.checksum}
+    try:
+        result = await save_replay_score(
+            player, bmap, row, replay,
+            played_at=datetime.now(), length_ms=args.time_elapsed, passed=args.passed,
+        )
+    except ApprovalError as e:
+        # 409: this play is already saved
+        raise HTTPException(e.http_status, detail=e.code) from None
+
+    score_id = result["score_id"]
+    try:
+        await db.execute(
+            "INSERT INTO lazer_scores (score_id, total_score, data) "
+            "VALUES (:score_id, :total_score, :data)",
+            {
+                "score_id": score_id,
+                "total_score": int(args.lazer.get("total_score") or 0),
+                "data": json.dumps(args.lazer, separators=(",", ":")),
+            },
+        )
+    except Exception as e:
+        # the score itself is saved, only the note that it comes from lazer is lost
+        log(f"[lazer] could not mark score {score_id}: {e!r}", Ansi.LRED)
+
+    saved = await db.fetch_one(
+        f"SELECT {SCORE_COLUMNS}, u.name, u.country, b.status map_status "
+        "FROM scores s INNER JOIN users u ON u.id = s.userid "
+        "INNER JOIN maps b ON b.md5 = s.map_md5 WHERE s.id = :id",
+        {"id": score_id},
+    )
+    return {"score": dict(saved), "map_id": bmap.id, "position": result["map_rank"]}

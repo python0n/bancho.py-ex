@@ -543,3 +543,13 @@ CREATE TABLE IF NOT EXISTS ac_reports (
 INSERT INTO ac_reports (user_id, source, flags, score_id, map_md5, detail, created_at)
     SELECT userid, 'score', client_flags, id, map_md5, 'score from before the report list', play_time
     FROM scores WHERE client_flags <> 0;
+
+# v5.28.0
+CREATE TABLE IF NOT EXISTS lazer_scores (
+    score_id BIGINT UNSIGNED NOT NULL,
+    total_score INT NOT NULL DEFAULT 0,
+    data JSON NOT NULL,
+    PRIMARY KEY (score_id),
+    CONSTRAINT fk_lazer_scores_score
+        FOREIGN KEY (score_id) REFERENCES scores (id) ON DELETE CASCADE
+) ENGINE=InnoDB;

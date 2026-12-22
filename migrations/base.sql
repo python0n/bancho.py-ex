@@ -526,3 +526,12 @@ CREATE TABLE IF NOT EXISTS vanilla_replay_links (
     CONSTRAINT fk_vanilla_replay_score
         FOREIGN KEY (score_id) REFERENCES scores (id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS lazer_scores (
+    score_id BIGINT UNSIGNED NOT NULL,
+    total_score INT NOT NULL DEFAULT 0,
+    data JSON NOT NULL,
+    PRIMARY KEY (score_id),
+    CONSTRAINT fk_lazer_scores_score
+        FOREIGN KEY (score_id) REFERENCES scores (id) ON DELETE CASCADE
+) ENGINE=InnoDB;
