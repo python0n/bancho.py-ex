@@ -551,4 +551,24 @@ async def save_replay_score(
         "submission_status": int(score.status),
         "map_rank": score.rank,
         "player_rank": stats.rank,
+        "medals": await _unlock_medals(score) if from_lazer else [],
     }
+
+
+async def _unlock_medals(score: Score) -> list[dict[str, Any]]:
+    """Medals for a play from lazer, on the same terms as for one from stable."""
+    if not score.passed or not score.bmap.awards_ranked_pp or score.player.restricted:
+        return []
+    from app.usecases import achievements as achievements_usecases
+    from app.usecases import user_achievements as user_achievements_usecases
+
+    unlocked = []
+    try:
+        for medal in await achievements_usecases.fetch_user_locked(user_id=score.player.id):
+            if medal["cond"](score, score.mode.as_vanilla):
+                await user_achievements_usecases.create(score.player.id, medal["id"])
+                unlocked.append({key: medal[key] for key in ("id", "file", "name", "desc")})
+    except Exception as e:
+        # the score is already saved, it must not look refused because of a medal
+        log(f"[lazer] medals of score {score.id} failed: {e!r}", Ansi.LRED)
+    return unlocked

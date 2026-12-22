@@ -192,10 +192,12 @@ async def lazer_map_scores(args: MapScoresRequest) -> dict[str, object]:
 
     rows = await app.state.services.database.fetch_all(
         f"SELECT * FROM (SELECT {SCORE_COLUMNS}, u.name, u.country, b.status map_status, "
+        "c.id clan_id, c.name clan_name, c.tag clan_tag, "
         f"ROW_NUMBER() OVER (PARTITION BY s.userid ORDER BY s.{metric} DESC, s.id) rn "
         "FROM scores s "
         "INNER JOIN maps b ON b.md5 = s.map_md5 "
         "INNER JOIN users u ON u.id = s.userid "
+        "LEFT JOIN clans c ON c.id = u.clan_id "
         f"WHERE b.id = :map_id AND s.mode = :mode AND u.priv & 1 AND {where}) t "
         f"WHERE t.rn = 1 ORDER BY t.{metric} DESC, t.id",
         params,
@@ -296,6 +298,55 @@ async def lazer_profile_counts(args: ProfileRequest) -> dict[str, object]:
         "months": [dict(row) for row in months],
         "followers": followers,
         "ranks": await _rank_history(args.user_id, args.mode),
+        **await _site_profile(args.user_id),
+    }
+
+
+async def _website_rows(query: str, params: dict[str, object]) -> list[dict[str, Any]]:
+    """Rows of a table that belongs to the website, nothing when it is not there."""
+    try:
+        return [dict(row) for row in await app.state.services.database.fetch_all(query, params)]
+    except Exception as e:
+        log(f"[lazer] no data of the website: {e!r}", Ansi.LYELLOW)
+        return []
+
+
+async def _site_profile(user_id: int) -> dict[str, object]:
+    """What the profile on the website shows apart from scores."""
+    db = app.state.services.database
+    params: dict[str, object] = {"user_id": user_id}
+    medals = await db.fetch_all(
+        "SELECT a.id, a.file, a.name, a.`desc` FROM user_achievements ua "
+        "INNER JOIN achievements a ON a.id = ua.achid WHERE ua.userid = :user_id ORDER BY a.id",
+        params,
+    )
+    sets = await db.fetch_all(
+        "SELECT o.set_id, b.status FROM bss_sets o INNER JOIN maps b ON b.set_id = o.set_id "
+        "WHERE o.owner_id = :user_id",
+        params,
+    )
+    discord = await _website_rows(
+        "SELECT discord FROM sh_user_socials WHERE user_id = :user_id", params,
+    )
+    return {
+        "medals": [dict(row) for row in medals],
+        "maps": [dict(row) for row in sets],
+        "badges": await _website_rows(
+            "SELECT image, caption, awarded_date, link FROM user_badges "
+            "WHERE userid = :user_id ORDER BY sort_order, id",
+            params,
+        ),
+        "discord": discord[0]["discord"] if discord else None,
+        "title": await db.fetch_val(
+            "SELECT custom_badge_name FROM users WHERE id = :user_id", params,
+        ),
+        "favourites": await db.fetch_val(
+            "SELECT COUNT(*) FROM favourites WHERE userid = :user_id", params,
+        ),
+        "comments": await db.fetch_val(
+            "SELECT COUNT(*) FROM comments WHERE userid = :user_id", params,
+        ),
+        "online": app.state.sessions.players.get(id=user_id) is not None,
     }
 
 
@@ -417,6 +468,7 @@ class BssMapsRequest(BaseModel):
     set_id: int | None = Field(None, ge=BSS_SET_ID_MIN, le=2_147_483_647)
     query: str = Field("", max_length=100)
     mode: int | None = Field(None, ge=0, le=3)
+    owner_id: int | None = Field(None, ge=1, le=2_147_483_647)
     limit: int = Field(200, ge=1, le=500)
 
 
@@ -431,6 +483,9 @@ async def lazer_bss_maps(args: BssMapsRequest) -> dict[str, object]:
     if args.mode is not None:
         where += " AND b.mode = :mode"
         params["mode"] = args.mode
+    if args.owner_id is not None:
+        where += " AND o.owner_id = :owner_id"
+        params["owner_id"] = args.owner_id
     for i, word in enumerate(args.query.split()[:8]):
         word = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         where += (
@@ -438,11 +493,65 @@ async def lazer_bss_maps(args: BssMapsRequest) -> dict[str, object]:
         )
         params[f"word{i}"] = f"%{word}%"
     rows = await app.state.services.database.fetch_all(
-        f"SELECT {MAP_COLUMNS} FROM maps b WHERE {where} "
+        f"SELECT {MAP_COLUMNS}, o.owner_id FROM maps b "
+        f"LEFT JOIN bss_sets o ON o.set_id = b.set_id WHERE {where} "
         "ORDER BY b.set_id DESC, b.diff, b.id LIMIT :limit",
         params,
     )
     return {"maps": [dict(row) for row in rows]}
+
+
+class FavouritesRequest(BaseModel):
+    user_id: int = Field(ge=1, le=2_147_483_647)
+
+
+@router.post("/favourites")
+async def lazer_favourites(args: FavouritesRequest) -> dict[str, object]:
+    """The same list as in the game, the newest first."""
+    rows = await app.state.services.database.fetch_all(
+        "SELECT setid FROM favourites WHERE userid = :user_id ORDER BY created_at DESC, setid DESC",
+        {"user_id": args.user_id},
+    )
+    return {"sets": [row["setid"] for row in rows]}
+
+
+class FavouriteRequest(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+    set_id: int = Field(ge=1, le=2_147_483_647)
+    add: bool
+
+
+@router.post("/favourite")
+async def lazer_favourite(args: FavouriteRequest) -> dict[str, object]:
+    params: dict[str, object] = {"user_id": args.user_id, "set_id": args.set_id}
+    query = "DELETE FROM favourites WHERE userid = :user_id AND setid = :set_id"
+    if args.add:
+        query = (
+            "INSERT IGNORE INTO favourites (userid, setid, created_at) "
+            "VALUES (:user_id, :set_id, UNIX_TIMESTAMP())"
+        )
+    await app.state.services.database.execute(query, params)
+    return await lazer_favourites(FavouritesRequest(user_id=args.user_id))
+
+
+class CommentsRequest(BaseModel):
+    set_id: int = Field(ge=1, le=2_147_483_647)
+    limit: int = Field(100, ge=1, le=200)
+
+
+@router.post("/comments")
+async def lazer_comments(args: CommentsRequest) -> dict[str, object]:
+    """Comments under every difficulty of a set, from the website and from the game."""
+    rows = await app.state.services.database.fetch_all(
+        "SELECT c.id, c.userid, c.comment, u.name, u.country, u.priv, b.version FROM comments c "
+        "INNER JOIN users u ON u.id = c.userid "
+        "LEFT JOIN maps b ON c.target_type = 'map' AND b.id = c.target_id "
+        "WHERE u.priv & 1 AND ((c.target_type = 'map' AND b.set_id = :set_id) "
+        "OR (c.target_type = 'song' AND c.target_id = :set_id)) "
+        "ORDER BY c.id DESC LIMIT :limit",
+        {"set_id": args.set_id, "limit": args.limit},
+    )
+    return {"comments": [dict(row) for row in rows]}
 
 
 # --- saving scores --------------------------------------------------------
@@ -527,4 +636,9 @@ async def lazer_submit(args: SubmitRequest) -> dict[str, object]:
         "INNER JOIN maps b ON b.md5 = s.map_md5 WHERE s.id = :id",
         {"id": score_id},
     )
-    return {"score": _with_replay(saved), "map_id": bmap.id, "position": result["map_rank"]}
+    return {
+        "score": _with_replay(saved),
+        "map_id": bmap.id,
+        "position": result["map_rank"],
+        "medals": result["medals"],
+    }
