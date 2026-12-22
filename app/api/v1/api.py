@@ -56,6 +56,20 @@ def is_internal_request(
     return bool(key) and x_internal_key is not None and secrets.compare_digest(x_internal_key, key)
 
 
+def sees_cheats(
+    x_lazer_key: str | None = Header(None, include_in_schema=False),
+) -> bool:
+    """Only the lazer gateway knows the rankings for plays with cheats."""
+    import secrets
+
+    key = app.settings.LAZER_API_KEY
+    return (
+        bool(key)
+        and x_lazer_key is not None
+        and secrets.compare_digest(x_lazer_key.encode(), key.encode())
+    )
+
+
 def _hidden(priv: int, internal: bool) -> bool:
     """Restricted players are hidden from the public api, like on osu!."""
     return not (priv & 1) and not internal
@@ -280,6 +294,7 @@ async def api_get_player_info(
     user_id: int | None = Query(None, alias="id", ge=3, le=2_147_483_647),
     username: str | None = Query(None, alias="name", pattern=regexes.USERNAME.pattern),
     internal: bool = Depends(is_internal_request),
+    cheats: bool = Depends(sees_cheats),
 ) -> Response:
     """Return information about a given player."""
     if not (username or user_id) or (username and user_id):
@@ -317,6 +332,8 @@ async def api_get_player_info(
         all_stats = await stats_repo.fetch_many(player_id=resolved_user_id)
 
         for mode_stats in all_stats:
+            if GameMode(mode_stats["mode"]).is_cheat and not cheats:
+                continue
             rank = await app.state.services.redis.zrevrank(
                 f"bancho:leaderboard:{mode_stats['mode']}",
                 str(resolved_user_id),
@@ -617,17 +634,23 @@ async def api_get_player_scores(
 async def api_get_player_most_played(
     user_id: int | None = Query(None, alias="id", ge=3, le=2_147_483_647),
     username: str | None = Query(None, alias="name", pattern=regexes.USERNAME.pattern),
-    mode_arg: int = Query(0, alias="mode", ge=0, le=11),
+    mode_arg: int = Query(0, alias="mode", ge=0, le=16),
     limit: int = Query(25, ge=1, le=100),
     internal: bool = Depends(is_internal_request),
+    cheats: bool = Depends(sees_cheats),
 ) -> Response:
     """Return the most played beatmaps of a given player."""
     # NOTE: this will almost certainly not scale well, lol.
-    if mode_arg in (
-        GameMode.RELAX_MANIA,
-        GameMode.AUTOPILOT_CATCH,
-        GameMode.AUTOPILOT_TAIKO,
-        GameMode.AUTOPILOT_MANIA,
+    if (
+        mode_arg
+        in (
+            GameMode.RELAX_MANIA,
+            GameMode.AUTOPILOT_CATCH,
+            GameMode.AUTOPILOT_TAIKO,
+            GameMode.AUTOPILOT_MANIA,
+        )
+        or mode_arg in (13, 14, 15)
+        or (mode_arg > 11 and not cheats)
     ):
         return ORJSONResponse(
             {"status": "Invalid gamemode."},
@@ -1031,16 +1054,22 @@ async def api_get_match(
 @router.get("/get_leaderboard")
 async def api_get_global_leaderboard(
     sort: Literal["tscore", "rscore", "pp", "acc", "plays", "playtime"] = "pp",
-    mode_arg: int = Query(0, alias="mode", ge=0, le=11),
+    mode_arg: int = Query(0, alias="mode", ge=0, le=16),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0, le=2_147_483_647),
     country: str | None = Query(None, min_length=2, max_length=2),
+    cheats: bool = Depends(sees_cheats),
 ) -> Response:
-    if mode_arg in (
-        GameMode.RELAX_MANIA,
-        GameMode.AUTOPILOT_CATCH,
-        GameMode.AUTOPILOT_TAIKO,
-        GameMode.AUTOPILOT_MANIA,
+    if (
+        mode_arg
+        in (
+            GameMode.RELAX_MANIA,
+            GameMode.AUTOPILOT_CATCH,
+            GameMode.AUTOPILOT_TAIKO,
+            GameMode.AUTOPILOT_MANIA,
+        )
+        or mode_arg in (13, 14, 15)
+        or (mode_arg > 11 and not cheats)
     ):
         return ORJSONResponse(
             {"status": "Invalid gamemode."},

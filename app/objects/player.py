@@ -497,7 +497,7 @@ class Player:
             msg=reason,
         )
 
-        for mode in (0, 1, 2, 3, 4, 5, 6, 8):
+        for mode in (0, 1, 2, 3, 4, 5, 6, 8, 12, 16):
             await app.state.services.redis.zrem(
                 f"bancho:leaderboard:{mode}",
                 self.id,

@@ -136,7 +136,7 @@ MAP_COLUMNS = (
 # mods that do not split a "with these mods" leaderboard:
 # TD, SD, RX, NC (always together with DT), AP, PF, V2
 IGNORED_MODS = 4 | 32 | 128 | 512 | 8192 | 16384 | 1 << 29
-MODES = (0, 1, 2, 3, 4, 5, 6, 8)
+MODES = (0, 1, 2, 3, 4, 5, 6, 8, 12, 16)
 
 
 def _metric(mode: int) -> str:
@@ -578,6 +578,8 @@ class SubmitRequest(BaseModel):
     checksum: str = Field(pattern=r"^[0-9a-f]{32}$")
     # compressed frames, the same bytes stable sends; only for passed plays
     replay: str | None = None
+    # played with cheat mods of the TSG client, for separate rankings
+    cheat: bool = False
     # the score as lazer sees it, kept next to the stable numbers
     lazer: dict[str, Any] = Field(default_factory=dict)
 
@@ -610,6 +612,7 @@ async def lazer_submit(args: SubmitRequest) -> dict[str, object]:
         result = await save_replay_score(
             player, bmap, row, replay,
             played_at=datetime.now(), length_ms=args.time_elapsed, passed=args.passed,
+            cheat=args.cheat,
         )
     except ApprovalError as e:
         # 409: this play is already saved

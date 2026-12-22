@@ -23,6 +23,10 @@ GAMEMODE_REPR_LIST = (
     "ap!mania",  # unused
 )
 
+# played in the TSG lazer client with its cheat mods, never in stable.
+# not a part of the list above: commands and tools know nothing about them
+CHEAT_REPR = {12: "ch!std", 16: "chrx!std"}
+
 
 @unique
 @pymysql_encode(escape_enum)
@@ -41,6 +45,9 @@ class GameMode(IntEnum):
     AUTOPILOT_TAIKO = 9  # unused
     AUTOPILOT_CATCH = 10  # unused
     AUTOPILOT_MANIA = 11  # unused
+
+    CHEAT_OSU = 12
+    CHEAT_RELAX_OSU = 16  # with the relax mod, pp like in rx!std
 
     @classmethod
     def from_params(cls, mode_vn: int, mods: Mods) -> GameMode:
@@ -71,5 +78,9 @@ class GameMode(IntEnum):
     def as_vanilla(self) -> int:
         return self.value % 4
 
+    @property
+    def is_cheat(self) -> bool:
+        return self.value >= 12
+
     def __repr__(self) -> str:
-        return GAMEMODE_REPR_LIST[self.value]
+        return CHEAT_REPR.get(self.value) or GAMEMODE_REPR_LIST[self.value]

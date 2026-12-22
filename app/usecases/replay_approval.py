@@ -192,11 +192,16 @@ async def save_replay_score(
     pending_id: int | None = None,
     osr_file: Path | None = None,
     passed: bool = True,
+    cheat: bool = False,
 ) -> dict[str, Any]:
     """Save a score with its replay.
 
     An uploaded replay comes with `pending_id` and `osr_file`. Without them it
     is a play from lazer; only such a play may be a failed one (no replay then).
+
+    `cheat` is a play with the cheat mods of the TSG client. It goes to
+    rankings of its own and gives no medals, announcements or notifications.
+    pp counts as if there were no cheats, only the usual mods matter.
     """
     from app.api.domains.osu import _fmt_mods_for_announce
     from app.api.domains.osu import _is_ranked_for_first_places
@@ -214,6 +219,10 @@ async def save_replay_score(
         mode = GameMode(3)
     else:
         mode = GameMode.from_params(mode_vn, mods)
+    if cheat:
+        if mode not in (GameMode.VANILLA_OSU, GameMode.RELAX_OSU):
+            raise ApprovalError("no_cheats", "No cheat ranking for these mods.", 422)
+        mode = GameMode.CHEAT_RELAX_OSU if mods & Mods.RELAX else GameMode.CHEAT_OSU
 
     score = Score()
     score.bmap = bmap
@@ -241,6 +250,11 @@ async def save_replay_score(
 
     # stats of an offline player are not in memory
     if mode not in player.stats:
+        if cheat:  # most players never need this row, so it comes with the first play
+            await db.execute(
+                "INSERT IGNORE INTO stats (id, mode) VALUES (:id, :mode)",
+                {"id": player.id, "mode": mode},
+            )
         await player.stats_from_sql_full()
 
     async with app.state.score_submission_lock(score.client_checksum):
@@ -267,7 +281,7 @@ async def save_replay_score(
 
         # who holds #1 before this score is saved (for the bell of the player who loses it)
         previous_first = None
-        if score.leaderboard_best and score.rank == 1 and not player.restricted and _is_ranked_for_first_places(bmap.status):
+        if not cheat and score.leaderboard_best and score.rank == 1 and not player.restricted and _is_ranked_for_first_places(bmap.status):
             from app.usecases.notifications import current_first_place
             previous_first = await current_first_place(bmap.md5, int(score.mode))
 
@@ -406,7 +420,7 @@ async def save_replay_score(
             await app.state.services.redis.publish("ex:submit", score.toJSON())
         except Exception as exc:
             log(f"[vanilla-scoring] post-commit Redis publish failed: {exc}", Ansi.LRED)
-    else:
+    elif not cheat:
         await app.state.services.redis.publish("ex:submit", score.toJSON())
 
     if score.mode < GameMode.RELAX_OSU:
@@ -512,7 +526,8 @@ async def save_replay_score(
             app.state.sessions.players.enqueue(app.packets.user_stats(player))
 
     if (
-        score.leaderboard_best
+        not cheat
+        and score.leaderboard_best
         and bmap.has_leaderboard
         and score.rank == 1
         and not player.restricted
@@ -551,7 +566,7 @@ async def save_replay_score(
         "submission_status": int(score.status),
         "map_rank": score.rank,
         "player_rank": stats.rank,
-        "medals": await _unlock_medals(score) if from_lazer else [],
+        "medals": await _unlock_medals(score) if from_lazer and not cheat else [],
     }
 
 
