@@ -25,17 +25,21 @@ from fastapi import HTTPException
 from fastapi import status
 from fastapi.param_functions import Header
 from fastapi.requests import Request
+from fastapi.responses import Response
 from pydantic import BaseModel
 from pydantic import Field
 
 import app.settings
 import app.state
+from app.api.v1.api import api_get_replay
 from app.logging import Ansi
 from app.logging import log
 from app.objects.beatmap import Beatmap
 from app.objects.beatmap import ensure_osu_file_is_available
+from app.objects.score import Score
 from app.repositories import users as users_repo
 from app.usecases import passwords
+from app.usecases.replay_approval import REPLAYS_PATH
 from app.usecases.replay_approval import ApprovalError
 from app.usecases.replay_approval import save_replay_score
 
@@ -145,6 +149,11 @@ def _best_statuses(mode: int) -> str:
     return "(2)" if mode >= 4 else "(2, 3)"
 
 
+def _with_replay(row: Any) -> dict[str, Any]:
+    """The row of a score, saying if its replay can be watched."""
+    return dict(row) | {"has_replay": (REPLAYS_PATH / f"{row['id']}.osr").is_file()}
+
+
 def _check_mode(mode: int) -> None:
     if mode not in MODES:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY)
@@ -156,6 +165,7 @@ class MapScoresRequest(BaseModel):
     limit: int = Field(50, ge=1, le=100)
     user_id: int | None = None  # whose own position to add
     country: str | None = Field(None, pattern=r"^[a-z]{2}$")
+    friends: bool = False  # only user_id and their friends
     mods: int | None = Field(None, ge=0, le=2_147_483_647)
 
 
@@ -173,6 +183,12 @@ async def lazer_map_scores(args: MapScoresRequest) -> dict[str, object]:
     if args.country is not None:
         where += " AND u.country = :country"
         params["country"] = args.country
+    if args.friends:
+        where += (
+            " AND (s.userid = :viewer OR s.userid IN (SELECT user2 FROM relationships "
+            "WHERE user1 = :viewer AND type = 'friend'))"
+        )
+        params["viewer"] = args.user_id
 
     rows = await app.state.services.database.fetch_all(
         f"SELECT * FROM (SELECT {SCORE_COLUMNS}, u.name, u.country, b.status map_status, "
@@ -191,8 +207,8 @@ async def lazer_map_scores(args: MapScoresRequest) -> dict[str, object]:
     )
     return {
         "count": len(scores),
-        "scores": scores[: args.limit],
-        "own": {"position": own[0], "score": own[1]} if own else None,
+        "scores": [_with_replay(score) for score in scores[: args.limit]],
+        "own": {"position": own[0], "score": _with_replay(own[1])} if own else None,
     }
 
 
@@ -240,7 +256,7 @@ async def lazer_player_scores(args: PlayerScoresRequest) -> dict[str, object]:
         f"ORDER BY {order} LIMIT :limit OFFSET :offset",
         args.model_dump(include={"user_id", "mode", "limit", "offset"}),
     )
-    return {"scores": [dict(row) for row in rows]}
+    return {"scores": [_with_replay(row) for row in rows]}
 
 
 class ProfileRequest(BaseModel):
@@ -270,7 +286,104 @@ async def lazer_profile_counts(args: ProfileRequest) -> dict[str, object]:
         "WHERE userid = :user_id AND mode = :mode GROUP BY month ORDER BY month",
         params,
     )
-    return {"counts": counts, "months": [dict(row) for row in months]}
+    followers = await db.fetch_val(
+        "SELECT COUNT(*) FROM relationships r INNER JOIN users u ON u.id = r.user1 "
+        "WHERE r.user2 = :user_id AND r.type = 'friend' AND u.priv & 1",
+        {"user_id": args.user_id},
+    )
+    return {
+        "counts": counts,
+        "months": [dict(row) for row in months],
+        "followers": followers,
+        "ranks": await _rank_history(args.user_id, args.mode),
+    }
+
+
+RANK_DAYS = 90  # what the graph in the client shows, today included
+
+
+async def _rank_history(user_id: int, mode: int) -> list[int]:
+    """The rank on each of the last days, oldest first, 0 where it is not known."""
+    try:
+        rows = await app.state.services.database.fetch_all(
+            "SELECT DATEDIFF(CURDATE(), date) ago, `rank` FROM sh_rank_cache "
+            "WHERE user_id = :user_id AND mode = :mode "
+            "AND date > CURDATE() - INTERVAL :days DAY AND date <= CURDATE()",
+            {"user_id": user_id, "mode": mode, "days": RANK_DAYS},
+        )
+    except Exception as e:
+        # the table belongs to the website, a server without it has no history
+        log(f"[lazer] no rank history: {e!r}", Ansi.LYELLOW)
+        return []
+    ranks = [0] * RANK_DAYS
+    for row in rows:
+        ranks[-1 - row["ago"]] = row["rank"]
+    return ranks
+
+
+# --- replays --------------------------------------------------------------
+
+
+class ReplayRequest(BaseModel):
+    score_id: int = Field(ge=1, le=9_223_372_036_854_775_807)
+    user_id: int = Field(ge=1, le=2_147_483_647)  # who watches
+
+
+@router.post("/replay")
+async def lazer_replay(args: ReplayRequest) -> Response:
+    """An .osr file to watch in lazer; counts as a view, like in the game."""
+    score = await Score.from_sql(args.score_id)
+    if score is None or score.player is None or score.player.restricted:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    response = await api_get_replay(args.score_id, include_headers=True, internal=True)
+    if response.status_code == status.HTTP_200_OK and args.user_id != score.player.id:
+        await score.increment_replay_views()
+    return response
+
+
+# --- friends --------------------------------------------------------------
+
+
+class FriendsRequest(BaseModel):
+    user_id: int = Field(ge=1, le=2_147_483_647)
+
+
+@router.post("/friends")
+async def lazer_friends(args: FriendsRequest) -> dict[str, object]:
+    rows = await app.state.services.database.fetch_all(
+        "SELECT r.user2 id, EXISTS(SELECT 1 FROM relationships b WHERE b.user1 = r.user2 "
+        "AND b.user2 = r.user1 AND b.type = 'friend') mutual "
+        "FROM relationships r INNER JOIN users u ON u.id = r.user2 "
+        "WHERE r.user1 = :user_id AND r.type = 'friend' AND r.user2 != 1 AND u.priv & 1",
+        {"user_id": args.user_id},
+    )
+    return {"friends": [{"id": row["id"], "mutual": bool(row["mutual"])} for row in rows]}
+
+
+class FriendRequest(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+    friend_id: int = Field(ge=2, le=2_147_483_647)  # the bot is everyone's friend
+    add: bool
+
+
+@router.post("/friend")
+async def lazer_friend(args: FriendRequest) -> dict[str, object]:
+    """Add or remove a friend, also for a player who is in the game right now."""
+    if args.user_id == args.friend_id:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY)
+    players = app.state.sessions.players
+    player = await players.from_cache_or_sql(id=args.user_id)
+    friend = await players.from_cache_or_sql(id=args.friend_id)
+    if player is None or friend is None or (args.add and friend.restricted):
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    if players.get(id=args.user_id) is None:
+        await player.relationships_from_sql()  # not loaded for a player outside the game
+    if args.add:
+        player.blocks.discard(friend.id)
+        await player.add_friend(friend)
+    else:
+        await player.remove_friend(friend)
+    return await lazer_friends(FriendsRequest(user_id=args.user_id))
 
 
 # --- maps -----------------------------------------------------------------
@@ -414,4 +527,4 @@ async def lazer_submit(args: SubmitRequest) -> dict[str, object]:
         "INNER JOIN maps b ON b.md5 = s.map_md5 WHERE s.id = :id",
         {"id": score_id},
     )
-    return {"score": dict(saved), "map_id": bmap.id, "position": result["map_rank"]}
+    return {"score": _with_replay(saved), "map_id": bmap.id, "position": result["map_rank"]}
