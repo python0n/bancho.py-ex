@@ -60,7 +60,15 @@ async def api_get_beatmaps(**params: Any) -> BeatmapApiResponse:
         url = "https://osu.direct/api/get_beatmaps"
 
     response = await app.state.services.http_client.get(url, params=params)
-    response_data = response.json()
+    try:
+        response_data = response.json()
+    except ValueError:
+        response_data = None
+    if not isinstance(response_data, list):
+        # an error page instead of maps. never passed on as 200 or 404, which
+        # would mean that the map is gone from osu!
+        log(f"osu!api answered {response.status_code} without a list of maps", Ansi.LYELLOW)
+        return {"data": None, "status_code": 502}
     if response.status_code == 200 and response_data:  # (data may be [])
         return {"data": response_data, "status_code": response.status_code}
 

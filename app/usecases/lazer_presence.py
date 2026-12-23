@@ -9,14 +9,18 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import date
 from typing import Any
 
 import app.packets
 import app.state
 from app.constants.gamemodes import GameMode
 from app.constants.mods import Mods
+from app.logging import Ansi
+from app.logging import log
 from app.objects.player import Action
 from app.objects.player import Player
+from app.repositories import ingame_logins as logins_repo
 
 ACTIONS = {
     "idle": Action.Idle,
@@ -32,9 +36,12 @@ ACTIONS = {
 
 # how often a long play counts as activity on the profile, in seconds
 ACTIVITY_INTERVAL = 60
+# a connection lost for less than this is still the same login, in seconds
+RECONNECT_TIME = 300
 
 _lock = asyncio.Lock()
 _last_activity: dict[int, float] = {}
+_left: dict[int, float] = {}  # when a player was last seen here
 
 
 def _ignore(data: bytes) -> None:
@@ -64,6 +71,17 @@ async def _log_in(user_id: int) -> Player | None:
     sessions.enqueue(app.packets.user_presence(player) + app.packets.user_stats(player))
     player.update_latest_activity_soon()
     return player
+
+
+async def _note_login(user_id: int, ip: str) -> None:
+    """The same list of logins as for stable: the counter on the website and in the panel."""
+    if time.monotonic() - _left.get(user_id, -RECONNECT_TIME) < RECONNECT_TIME:
+        return
+    try:
+        # the gateway does not know the version of the client, only that it is lazer
+        await logins_repo.create(user_id=user_id, ip=ip, osu_ver=date.today(), osu_stream="lazer")
+    except Exception as e:
+        log(f"[lazer] could not save the login of {user_id}: {e!r}", Ansi.LRED)
 
 
 async def _map_md5(map_id: int) -> str:
@@ -114,8 +132,13 @@ async def sync(online: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for player in list(sessions):
             if player.lazer and player.id not in wanted:
                 player.logout()
+                _left[player.id] = time.monotonic()
         for user_id, entry in wanted.items():
-            session = main_session(user_id) or await _log_in(user_id)
+            session = main_session(user_id)
+            if session is None:
+                session = await _log_in(user_id)
+                if session is not None and session.lazer:
+                    await _note_login(user_id, entry["ip"])
             # what the game client shows matters more, the website chat or IRC shows nothing
             if session is None or session.is_bot_client or session.client_details is not None:
                 continue

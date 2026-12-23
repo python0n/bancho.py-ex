@@ -45,3 +45,25 @@ def test_open_client_is_not_activity(clock: SimpleNamespace) -> None:
     player.status.action = Action.Afk
     lazer_presence._note_activity(player, True)
     assert player.updates == 1
+
+
+async def test_login_is_noted_once_for_a_short_break(
+    clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    saved = []
+
+    async def create(**login: object) -> None:
+        saved.append((login["user_id"], login["ip"], login["osu_stream"]))
+
+    monkeypatch.setattr(lazer_presence.logins_repo, "create", create)
+    monkeypatch.setattr(lazer_presence, "_left", {})
+
+    await lazer_presence._note_login(5, "192.0.2.1")
+    lazer_presence._left[5] = clock.value
+    clock.value += 60
+    await lazer_presence._note_login(5, "192.0.2.1")
+    assert saved == [(5, "192.0.2.1", "lazer")]
+
+    clock.value += lazer_presence.RECONNECT_TIME
+    await lazer_presence._note_login(5, "192.0.2.1")
+    assert len(saved) == 2

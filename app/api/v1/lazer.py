@@ -494,6 +494,7 @@ class OnlinePlayer(BaseModel):
     text: str = Field("", max_length=300)
     map_id: int = Field(0, ge=0, le=2_147_483_647)
     mode: int = Field(0, ge=0, le=3)
+    ip: str = Field("", max_length=45)
 
 
 class OnlineRequest(BaseModel):
