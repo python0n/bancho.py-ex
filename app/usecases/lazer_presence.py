@@ -30,7 +30,11 @@ ACTIONS = {
     "multiplaying": Action.Multiplaying,
 }
 
+# how often a long play counts as activity on the profile, in seconds
+ACTIVITY_INTERVAL = 60
+
 _lock = asyncio.Lock()
+_last_activity: dict[int, float] = {}
 
 
 def _ignore(data: bytes) -> None:
@@ -70,17 +74,34 @@ async def _map_md5(map_id: int) -> str:
     ) or ""
 
 
-async def _set_status(player: Player, action: Action, text: str, map_id: int, mode: int) -> None:
+async def _set_status(player: Player, action: Action, text: str, map_id: int, mode: int) -> bool:
+    """Returns whether anything changed."""
     status = player.status
     game_mode = GameMode(mode)
     if (status.action, status.info_text, status.map_id, status.mode) == (action, text, map_id, game_mode):
-        return
+        return False
     md5 = status.map_md5 if status.map_id == map_id else await _map_md5(map_id)
     if game_mode not in player.stats:
-        return
+        return False
     status.action, status.info_text, status.map_id = action, text, map_id
     status.mode, status.map_md5, status.mods = game_mode, md5, Mods.NOMOD
     app.state.sessions.players.enqueue(app.packets.user_stats(player))
+    return True
+
+
+def _note_activity(player: Player, changed: bool) -> None:
+    """Last activity on the profile: doing something else, or still playing.
+
+    A client left open does not count, nor does going away from it.
+    """
+    action = player.status.action
+    if action is Action.Afk or (action is Action.Idle and not changed):
+        return
+    now = time.monotonic()
+    if not changed and now - _last_activity.get(player.id, -ACTIVITY_INTERVAL) < ACTIVITY_INTERVAL:
+        return
+    _last_activity[player.id] = now
+    player.update_latest_activity_soon()
 
 
 async def sync(online: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -100,9 +121,10 @@ async def sync(online: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 continue
             if session.lazer:
                 session.last_recv_time = time.time()
-            await _set_status(
+            changed = await _set_status(
                 session, ACTIONS[entry["action"]], entry["text"], entry["map_id"], entry["mode"],
             )
+            _note_activity(session, changed)
     return [
         {
             "id": player.id,
