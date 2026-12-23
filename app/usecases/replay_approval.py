@@ -11,6 +11,7 @@ the transactional insert that keeps one best score per map, the player's stats
 from __future__ import annotations
 
 import asyncio
+import json
 import lzma
 import struct
 from datetime import datetime
@@ -292,7 +293,7 @@ async def save_replay_score(
 
         # who holds #1 before this score is saved (for the bell of the player who loses it)
         previous_first = None
-        if not cheat and score.leaderboard_best and score.rank == 1 and not player.restricted and _is_ranked_for_first_places(bmap.status):
+        if score.leaderboard_best and score.rank == 1 and not player.restricted and _is_ranked_for_first_places(bmap.status):
             from app.usecases.notifications import current_first_place
             previous_first = await current_first_place(bmap.md5, int(score.mode))
 
@@ -431,7 +432,7 @@ async def save_replay_score(
             await app.state.services.redis.publish("ex:submit", score.toJSON())
         except Exception as exc:
             log(f"[vanilla-scoring] post-commit Redis publish failed: {exc}", Ansi.LRED)
-    elif not cheat:
+    else:
         await app.state.services.redis.publish("ex:submit", score.toJSON())
 
     if score.mode < GameMode.RELAX_OSU:
@@ -537,8 +538,7 @@ async def save_replay_score(
             app.state.sessions.players.enqueue(app.packets.user_stats(player))
 
     if (
-        not cheat
-        and score.leaderboard_best
+        score.leaderboard_best
         and bmap.has_leaderboard
         and score.rank == 1
         and not player.restricted
@@ -560,13 +560,21 @@ async def save_replay_score(
                     f"(Previous #1: [https://osu.{app.settings.DOMAIN}/u/"
                     f"{previous_first['id']} {previous_first['name']}])",
                 )
-            announce_chan.send(" ".join(ann), sender=player, to_self=True)
+            if cheat:
+                # only on Discord: players of stable have no cheat rankings
+                await app.state.services.redis.publish(
+                    "ex:announce",
+                    json.dumps({"player_name": player.name, "msg": " ".join(ann)}),
+                )
+            else:
+                announce_chan.send(" ".join(ann), sender=player, to_self=True)
 
     from app.usecases.notifications import notify
     from app.usecases.notifications import notify_first_place_lost
     if not from_lazer:
         await notify(player.id, "replay_accepted", {"map": bmap.full_name, "pp": round(score.pp, 2)}, f"/scores/{score.id}")
-    await notify_first_place_lost(previous_first, player.id, player.name, bmap)
+    if not cheat:
+        await notify_first_place_lost(previous_first, player.id, player.name, bmap)
 
     log(
         f"[replay-approve] {'lazer' if from_lazer else f'pending {pending_id}'} -> score {score.id} "

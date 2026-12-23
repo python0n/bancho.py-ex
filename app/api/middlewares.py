@@ -8,6 +8,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 import app
+from app.api.keys import sees_cheats
 from app.logging import Ansi
 from app.logging import log
 from app.logging import magnitude_fmt_time
@@ -47,6 +48,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     - api.* subdomain : up to API_MAX_PER_SECOND requests/s per IP
     - login/register  : up to AUTH_MAX_PER_MINUTE requests/min per IP
       (brute-force protection)
+    - the lazer gateway: all its players come from one address, so it has no
+      limit of its own here; only lookups of maps (thousands during an import)
+      are limited, apart from everything else
     """
 
     API_MAX_PER_SECOND: int = 30
@@ -102,7 +106,13 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         ip = str(app.state.services.ip_resolver.get_ip(request.headers))
 
         # API subdomain – per-IP token bucket
-        if host.startswith("api.") and not self._api_allowed(ip):
+        bucket: str | None = ip
+        if sees_cheats(request.headers.get("x-lazer-key")):
+            if request.url.path.startswith("/v1/lazer/"):
+                bucket = None
+            elif request.url.path == "/v1/get_map_info":
+                bucket = "lazer gateway, maps"
+        if host.startswith("api.") and bucket and not self._api_allowed(bucket):
             log(f"Rate limit [API] IP={ip} path={request.url.path}", Ansi.LRED)
             return Response("Too Many Requests", status_code=429)
 
