@@ -84,6 +84,7 @@ from app.repositories import stats as stats_repo
 from app.repositories import users as users_repo
 from app.repositories.achievements import Achievement
 from app.usecases import achievements as achievements_usecases
+from app.usecases import map_preview
 from app.usecases import passwords
 from app.usecases.vanilla_scoring import commit_vanilla_score, DuplicateVanillaScore
 from app.usecases.vanilla_replay import stage_vanilla_replay
@@ -4244,6 +4245,26 @@ async def get_osz(
     return RedirectResponse(
         url=f"{app.settings.MIRROR_DOWNLOAD_ENDPOINT}/{query_str}",
         status_code=status.HTTP_301_MOVED_PERMANENTLY,
+    )
+
+
+@router.get("/api/v1/bss/preview/{set_id}.mp3")
+async def bss_preview(set_id: int = Path(...)) -> Response:
+    """Serve ten seconds of the song of a BSS set."""
+    if set_id < BSS_ID_OFFSET:
+        return RedirectResponse(url=f"https://b.ppy.sh/preview/{set_id}.mp3")
+    maps = await maps_repo.fetch_many(set_id=set_id)
+    clip = await asyncio.to_thread(
+        map_preview.bss_preview,
+        [BEATMAPS_PATH / f"{m['id']}.osu" for m in maps],
+        SUBMISSIONS_PATH / str(set_id),
+    )
+    if clip is None:
+        return Response(status_code=status.HTTP_404_NOT_FOUND)
+    return Response(
+        clip,
+        media_type="audio/ogg" if clip[:4] == b"OggS" else "audio/mpeg",
+        headers={"Cache-Control": "public, max-age=3600"},
     )
 
 
