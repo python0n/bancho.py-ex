@@ -48,12 +48,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     - api.* subdomain : up to API_MAX_PER_SECOND requests/s per IP
     - login/register  : up to AUTH_MAX_PER_MINUTE requests/min per IP
       (brute-force protection)
-    - the lazer gateway: all its players come from one address, so it has no
-      limit of its own here; only lookups of maps (thousands during an import)
-      are limited, apart from everything else
+    - the lazer gateway: all its players come from one address, so it has wide
+      limits of its own (GATEWAY_MAX_PER_SECOND), lookups of maps are counted
+      apart (thousands during an import) and scores are never refused
     """
 
     API_MAX_PER_SECOND: int = 30
+    GATEWAY_MAX_PER_SECOND: int = 300
+    GATEWAY_ALWAYS: frozenset[str] = frozenset(
+        {"/v1/lazer/submit", "/v1/lazer/map_file", "/v1/lazer/account", "/v1/lazer/login"},
+    )
     AUTH_MAX_PER_MINUTE: int = 10
     AUTH_PATHS: frozenset[str] = frozenset(
         {"/users/login", "/web/login.php", "/users/register"},
@@ -66,15 +70,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # {ip_str: [attempt_count, window_start_time]}
         self._auth_windows: dict[str, list[float]] = {}
 
-    def _api_allowed(self, ip: str) -> bool:
+    def _api_allowed(self, ip: str, per_second: int = API_MAX_PER_SECOND) -> bool:
         now = time.time()
         if ip not in self._api_buckets:
-            self._api_buckets[ip] = [float(self.API_MAX_PER_SECOND - 1), now]
+            self._api_buckets[ip] = [float(per_second - 1), now]
             return True
         tokens, last = self._api_buckets[ip]
         tokens = min(
-            float(self.API_MAX_PER_SECOND),
-            tokens + (now - last) * self.API_MAX_PER_SECOND,
+            float(per_second),
+            tokens + (now - last) * per_second,
         )
         self._api_buckets[ip][1] = now
         if tokens < 1.0:
@@ -106,14 +110,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         ip = str(app.state.services.ip_resolver.get_ip(request.headers))
 
         # API subdomain – per-IP token bucket
-        bucket: str | None = ip
+        path = request.url.path
+        bucket, per_second = ip, self.API_MAX_PER_SECOND
+        always = False
         if sees_cheats(request.headers.get("x-lazer-key")):
-            if request.url.path.startswith("/v1/lazer/"):
-                bucket = None
-            elif request.url.path == "/v1/get_map_info":
+            always = path in self.GATEWAY_ALWAYS
+            if path.startswith("/v1/lazer/"):
+                bucket, per_second = "lazer gateway", self.GATEWAY_MAX_PER_SECOND
+            elif path == "/v1/get_map_info":
                 bucket = "lazer gateway, maps"
-        if host.startswith("api.") and bucket and not self._api_allowed(bucket):
-            log(f"Rate limit [API] IP={ip} path={request.url.path}", Ansi.LRED)
+        if host.startswith("api.") and not always and not self._api_allowed(bucket, per_second):
+            log(f"Rate limit [API] IP={bucket} path={request.url.path}", Ansi.LRED)
             return Response("Too Many Requests", status_code=429)
 
         # Login / register – per-IP sliding window (brute-force protection)
