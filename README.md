@@ -30,8 +30,8 @@ changelog.
   the BSS id range, and restricted players cannot upload at all.
 - File type allow list and size limits for the `.osz` contents; storyboard subfolders are kept.
 - A ranked set that gets updated goes back to Pending.
-- Star rating and max combo of each difficulty from osz2-service, which is reached over the
-  Docker network only (no public port).
+- Uploads are unpacked by [osz2-service](https://github.com/python0n/osz2-service), which is reached over the
+  Docker network only (no public port). Star rating and max combo are counted the same way as pp.
 - After an update the leaderboard of the right difficulty is used, not always the first one.
 
 ### Scores and pp
@@ -119,9 +119,11 @@ changelog.
 - A score from lazer is saved like one from stable (best score rules, stats, ranks, medals, #1s), and what only
   lazer has is kept in `lazer_scores`. Custom speeds of DT, NC, HT and DC are used for pp.
 - Status `4` for scores with mods that don't count: kept, without pp and never picked as a best score.
-- Modes 12 and 16 for plays with the cheats of our client: own rankings and stats, no medals or announcements,
-  hidden in the public API.
+- Modes 12 and 16 for plays with the cheats of our client: own rankings and stats, no medals, hidden in the
+  public API. Their #1s are announced only through Redis (`ex:announce`), not in the chat of the game.
 - Players of lazer are on the same list of online players: stable, the website and the Discord bot see them.
+- Requests of the gateway have limits of their own (all lazer players come from one address), and scores and logins are
+  never refused because of them.
 - `lazer_map_tags`, `lazer_reports`, `lazer_errors`: tags of maps, reports and errors sent by the client.
 
 ### Redis

@@ -59,7 +59,10 @@ services:
       - test-data:/srv/root/.data
     networks:
       - test-network
+    # settings that are not listed below
+    env_file: .env.example
     environment:
+      - ENABLE_IRC=False
       - APP_HOST=${APP_HOST}
       - APP_PORT=${APP_PORT}
       - DB_USER=${DB_USER}
