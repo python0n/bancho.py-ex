@@ -42,6 +42,7 @@ from app.objects.beatmap import ensure_osu_file_is_available
 from app.objects.score import Score
 from app.repositories import users as users_repo
 from app.usecases import lazer_presence
+from app.usecases import map_status
 from app.usecases import passwords
 from app.usecases import pp_history
 from app.usecases.lazer_marks import lazer_mark
@@ -932,6 +933,29 @@ async def lazer_favourite(args: FavouriteRequest) -> dict[str, object]:
         )
     await app.state.services.database.execute(query, params)
     return await lazer_favourites(FavouritesRequest(user_id=args.user_id))
+
+
+class MapStatusRequest(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+    # one of them: a single difficulty or the whole set
+    map_id: int | None = Field(None, ge=1, le=2_147_483_647)
+    set_id: int | None = Field(None, ge=1, le=2_147_483_647)
+    status: Literal[0, 2, 3, 4, 5]
+
+
+@router.post("/map_status")
+async def lazer_map_status(args: MapStatusRequest) -> dict[str, object]:
+    user = await _writer(args.user_id)
+    if not user["priv"] & Privileges.NOMINATOR:
+        raise HTTPException(status.HTTP_403_FORBIDDEN)
+    if (args.map_id is None) == (args.set_id is None):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY)
+    result = await map_status.change(
+        user["id"], user["name"], args.status, map_id=args.map_id, set_id=args.set_id,
+    )
+    if result is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    return result
 
 
 class CommentsRequest(BaseModel):
