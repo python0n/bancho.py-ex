@@ -26,6 +26,9 @@ if TYPE_CHECKING:
 
 BEATMAPS_PATH = Path.cwd() / ".data/osu"
 
+# Plays from TSG Lazer can have more, but stable reads scores (also in .osr files) as 32 bits.
+MAX_STABLE_SCORE = 2**31 - 1
+
 
 @unique
 class Grade(IntEnum):

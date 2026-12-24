@@ -31,6 +31,7 @@ from app.constants.gamemodes import GameMode
 from app.constants.mods import Mods
 from app.objects.beatmap import Beatmap
 from app.objects.beatmap import ensure_osu_file_is_available
+from app.objects.score import MAX_STABLE_SCORE
 from app.repositories import clans as clans_repo
 from app.repositories import scores as scores_repo
 from app.repositories import stats as stats_repo
@@ -1035,14 +1036,14 @@ async def api_get_replay(
     replay_data += app.packets.write_string(row["username"])
     replay_data += app.packets.write_string(replay_md5)
     replay_data += struct.pack(
-        "<hhhhhhihBi",
+        "<HHHHHHiHBi",
         row["n300"],
         row["n100"],
         row["n50"],
         row["ngeki"],
         row["nkatu"],
         row["nmiss"],
-        row["score"],
+        min(row["score"], MAX_STABLE_SCORE),
         row["max_combo"],
         row["perfect"],
         row["mods"],

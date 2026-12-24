@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import TypedDict
 from typing import cast
 
+from sqlalchemy import BigInteger
 from sqlalchemy import Column
 from sqlalchemy import DateTime
 from sqlalchemy import Index
@@ -30,7 +31,7 @@ class ScoresTable(Base):
 
     id = Column("id", Integer, nullable=False, primary_key=True, autoincrement=True)
     map_md5 = Column("map_md5", String(32), nullable=False)
-    score = Column("score", Integer, nullable=False)
+    score = Column("score", BigInteger, nullable=False)
     pp = Column("pp", FLOAT(precision=6, scale=3), nullable=False)
     acc = Column("acc", FLOAT(precision=6, scale=3), nullable=False)
     max_combo = Column("max_combo", Integer, nullable=False)

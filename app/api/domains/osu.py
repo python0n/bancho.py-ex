@@ -68,6 +68,7 @@ from app.objects.beatmap import RankedStatus
 from app.objects.beatmap import ensure_osu_file_is_available
 from app.objects.player import Player
 from app.objects.score import Grade
+from app.objects.score import MAX_STABLE_SCORE
 from app.objects.score import Score
 from app.objects.score import SubmissionStatus
 from app.repositories import clans as clans_repo
@@ -3944,7 +3945,7 @@ async def getScores(
                 **personal_best_score_row,
                 name=display_name,
                 userid=player.id,
-                score=int(round(personal_best_score_row["_score"])),
+                score=min(int(round(personal_best_score_row["_score"])), MAX_STABLE_SCORE),
                 has_replay="1",
             ),
         )
@@ -3955,7 +3956,7 @@ async def getScores(
         [
             SCORE_LISTING_FMTSTR.format(
                 **s,
-                score=int(round(s["_score"])),
+                score=min(int(round(s["_score"])), MAX_STABLE_SCORE),
                 has_replay="1",
                 rank=idx + 1,
             )

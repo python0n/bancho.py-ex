@@ -226,7 +226,7 @@ create table scores
 	id bigint unsigned auto_increment
 		primary key,
 	map_md5 char(32) not null,
-	score int not null,
+	score bigint not null,
 	pp float(7,3) not null,
 	acc float(6,3) not null,
 	max_combo int not null,

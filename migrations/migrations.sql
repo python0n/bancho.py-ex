@@ -612,3 +612,7 @@ CREATE TABLE IF NOT EXISTS lazer_error_users (
     CONSTRAINT fk_lazer_error_users_error
         FOREIGN KEY (error_id) REFERENCES lazer_errors (id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
+
+# v5.30.1
+# long maps with high multipliers go over 2,147,483,647
+ALTER TABLE scores MODIFY score BIGINT NOT NULL;

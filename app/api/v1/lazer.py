@@ -1026,7 +1026,8 @@ class SubmitRequest(BaseModel):
     mode: int = Field(ge=0, le=3)
     mods: int = Field(ge=0, le=2_147_483_647)
     passed: bool
-    score: int = Field(ge=0, le=2_147_483_647)
+    # score v1 of a marathon at 26 stars goes over 32 bits, see MAX_STABLE_SCORE for stable
+    score: int = Field(ge=0, le=1_000_000_000_000)
     max_combo: int = Field(ge=0, le=100_000)
     n300: int = Field(ge=0, le=100_000)
     n100: int = Field(ge=0, le=100_000)
