@@ -120,6 +120,29 @@ async def api_approve_replay(
     return ORJSONResponse(result)
 
 
+@router.post("/relationship", include_in_schema=False)
+async def api_relationship(
+    user_id: int = Query(..., alias="id", ge=3, le=2_147_483_647),
+    other_id: int = Query(..., alias="other", ge=3, le=2_147_483_647),
+    kind: Literal["friend", "block"] = Query(...),
+    add: bool = Query(...),
+    internal: bool = Depends(is_internal_request),
+) -> Response:
+    """Add or remove a friend or a block, only for the website.
+
+    Goes through the session of the player, so it also counts in the game right away."""
+    if not internal:
+        return ORJSONResponse({"status": "Forbidden."}, status_code=status.HTTP_403_FORBIDDEN)
+
+    from app.api.v1 import lazer
+
+    if kind == "friend":
+        await lazer.lazer_friend(lazer.FriendRequest(user_id=user_id, friend_id=other_id, add=add))
+    else:
+        await lazer.lazer_block(lazer.BlockRequest(user_id=user_id, blocked_id=other_id, add=add))
+    return ORJSONResponse({"status": "success"})
+
+
 @router.get("/calculate_pp")
 async def api_calculate_pp(
     token: HTTPCredentials | None = Depends(http_bearer_scheme),

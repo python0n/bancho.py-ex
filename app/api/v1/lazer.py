@@ -130,7 +130,7 @@ async def lazer_account(args: AccountRequest) -> dict[str, object]:
 SCORE_COLUMNS = (
     "s.id, s.userid, s.score, s.pp, s.acc, s.max_combo, s.mods, s.n300, s.n100, "
     "s.n50, s.nmiss, s.ngeki, s.nkatu, s.grade, s.status, s.mode, s.play_time, "
-    "s.time_elapsed, s.perfect, "
+    "s.time_elapsed, s.perfect, s.pinned, "
     # the mods as picked in lazer, null for a score from stable
     "(SELECT JSON_EXTRACT(l.data, '$.mods') FROM lazer_scores l WHERE l.score_id = s.id) "
     "lazer_mods"
@@ -400,6 +400,88 @@ async def lazer_replay(args: ReplayRequest) -> Response:
     if response.status_code == status.HTTP_200_OK and args.user_id != score.player.id:
         await score.increment_replay_views()
     return response
+
+
+class PinRequest(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+    score_id: int = Field(ge=1, le=9_223_372_036_854_775_807)
+    pin: bool
+
+
+@router.post("/pin")
+async def lazer_pin(args: PinRequest) -> dict[str, object]:
+    """Pin a score to the profile or take it off, the same pins as on the website."""
+    await _writer(args.user_id)
+    database = app.state.services.database
+    score = await database.fetch_one(
+        "SELECT pinned FROM scores WHERE id = :score_id AND userid = :user_id AND status != 0",
+        {"score_id": args.score_id, "user_id": args.user_id},
+    )
+    if score is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    if bool(score["pinned"]) != args.pin:
+        last = await database.fetch_val(
+            "SELECT COALESCE(MAX(pin_order), 0) FROM scores WHERE userid = :user_id AND pinned = 1",
+            {"user_id": args.user_id},
+        )
+        await database.execute(
+            "UPDATE scores SET pinned = :pinned, pin_order = :place WHERE id = :score_id",
+            {"pinned": int(args.pin), "place": last + 1 if args.pin else 0, "score_id": args.score_id},
+        )
+    return {"pinned": args.pin}
+
+
+# --- notifications, the same ones as under the bell on the website --------
+
+# older ones wait on the website, a pile of them would only cover the game
+RECENT_NOTIFICATIONS = "created_at > NOW() - INTERVAL 7 DAY"
+
+
+class NewestNotificationsRequest(BaseModel):
+    user_ids: list[int] = Field(max_length=1000)
+
+
+@router.post("/notifications_newest")
+async def lazer_notifications_newest(args: NewestNotificationsRequest) -> dict[str, object]:
+    """The newest unread one of each player, to see if there is anything to tell them."""
+    if not args.user_ids:
+        return {"newest": []}
+    rows = await app.state.services.database.fetch_all(
+        "SELECT user_id, MAX(id) id FROM notifications "
+        f"WHERE user_id IN :user_ids AND `read` = 0 AND {RECENT_NOTIFICATIONS} GROUP BY user_id",
+        {"user_ids": args.user_ids},
+    )
+    return {"newest": [dict(row) for row in rows]}
+
+
+class NotificationsRequest(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+    limit: int = Field(10, ge=1, le=50)
+
+
+@router.post("/notifications")
+async def lazer_notifications(args: NotificationsRequest) -> dict[str, object]:
+    rows = await app.state.services.database.fetch_all(
+        "SELECT id, type, data, link, UNIX_TIMESTAMP(created_at) created_at FROM notifications "
+        f"WHERE user_id = :user_id AND `read` = 0 AND {RECENT_NOTIFICATIONS} "
+        "ORDER BY id DESC LIMIT :limit",
+        args.model_dump(),
+    )
+    return {"notifications": [dict(row) for row in rows]}
+
+
+class NotificationReadRequest(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+    notification_id: int = Field(ge=1, le=2_147_483_647)
+
+
+@router.post("/notification_read")
+async def lazer_notification_read(args: NotificationReadRequest) -> dict[str, object]:
+    await app.state.services.database.execute(
+        "UPDATE notifications SET `read` = 1 WHERE id = :notification_id AND user_id = :user_id",
+        args.model_dump(),
+    )
+    return {}
 
 
 # --- friends --------------------------------------------------------------
