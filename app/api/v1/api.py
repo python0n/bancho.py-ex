@@ -121,6 +121,26 @@ async def api_approve_replay(
     return ORJSONResponse(result)
 
 
+@router.get("/preview_replay", include_in_schema=False)
+async def api_preview_replay(
+    pending_id: int = Query(..., alias="id", ge=1),
+    internal: bool = Depends(is_internal_request),
+) -> Response:
+    """What accepting an uploaded replay would give; only for the panel of the website."""
+    if not internal:
+        return ORJSONResponse({"status": "Forbidden."}, status_code=status.HTTP_403_FORBIDDEN)
+
+    from app.usecases.replay_approval import ApprovalError
+    from app.usecases.replay_approval import preview_pending_replay
+
+    try:
+        return ORJSONResponse(await preview_pending_replay(pending_id))
+    except ApprovalError as e:
+        return ORJSONResponse(
+            {"status": "error", "code": e.code, "message": e.message}, status_code=e.http_status,
+        )
+
+
 @router.post("/relationship", include_in_schema=False)
 async def api_relationship(
     user_id: int = Query(..., alias="id", ge=3, le=2_147_483_647),

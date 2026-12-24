@@ -1120,7 +1120,10 @@ async def alert(ctx: Context) -> str | None:
 
     notif_txt = " ".join(ctx.args)
 
+    from app.usecases.lazer_presence import announce
+
     app.state.sessions.players.enqueue(app.packets.notification(notif_txt))
+    await announce(notif_txt)
     return "Alert sent."
 
 
@@ -1136,6 +1139,10 @@ async def alertuser(ctx: Context) -> str | None:
 
     notif_txt = " ".join(ctx.args[1:])
 
+    if target.lazer:
+        from app.usecases.notifications import notify
+
+        await notify(target.id, "announcement", {"text": notif_txt[:500]})
     target.enqueue(app.packets.notification(notif_txt))
     return "Alert sent."
 

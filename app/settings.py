@@ -94,6 +94,8 @@ INTERNAL_API_KEY = os.environ.get("INTERNAL_API_KEY", "")
 
 # shared secret of the lazer gateway (tsg-lazer); empty = the gateway is off
 LAZER_API_KEY = os.environ.get("LAZER_API_KEY", "")
+# where bancho finds the gateway, for replays of lazer uploaded on the website
+LAZER_GATEWAY_URL = os.environ.get("LAZER_GATEWAY_URL", "http://tsg-lazer:8001")
 # whether the gateway may save scores, not only read them
 LAZER_SCORES = read_bool(os.environ.get("LAZER_SCORES", "false"))
 

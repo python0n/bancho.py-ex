@@ -44,6 +44,20 @@ _last_activity: dict[int, float] = {}
 _left: dict[int, float] = {}  # when a player was last seen here
 
 
+async def announce(message: str) -> int:
+    """A message for everybody online, as a notification for players of lazer; how many got it.
+
+    The packet of stable goes nowhere for them. The gateway looks for new notifications every
+    few seconds and shows them in the game, and the website has them under the bell.
+    """
+    from app.usecases.notifications import notify
+
+    players = [player for player in app.state.sessions.players if getattr(player, "lazer", False)]
+    for player in players:
+        await notify(player.id, "announcement", {"text": message[:500]})
+    return len(players)
+
+
 def _ignore(data: bytes) -> None:
     """There is no client that would read it."""
 

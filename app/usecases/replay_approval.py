@@ -11,12 +11,16 @@ the transactional insert that keeps one best score per map, the player's stats
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import lzma
 import struct
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+import httpx
 
 import app.packets
 import app.settings
@@ -34,6 +38,7 @@ from app.objects.score import Grade
 from app.objects.score import Score
 from app.objects.score import SubmissionStatus
 from app.repositories import stats as stats_repo
+from app.usecases.lazer_marks import lazer_mark
 from app.usecases.vanilla_scoring import commit_vanilla_score, DuplicateVanillaScore
 
 REPLAYS_PATH = Path.cwd() / ".data/osr"
@@ -151,11 +156,69 @@ def _pending_file(osr_path: str) -> Path:
     return PENDING_PATH / Path(osr_path).name
 
 
-async def approve_pending_replay(pending_id: int) -> dict[str, Any]:
-    db = app.state.services.database
+# .osr files written by lazer have a game version of this and up, stable uses dates like 20240721
+LAZER_VERSION = 30_000_001
 
-    row = await db.fetch_one(
-        "SELECT * FROM pending_replays WHERE id = :id AND status = 0",
+
+async def _read_lazer_file(player: Any, bmap: Beatmap, osr_bytes: bytes) -> tuple[dict[str, Any], bytes, dict[str, Any]]:
+    """(row in the numbers of stable, frames, options for save_replay_score) of a replay from lazer.
+
+    The header of such a file has the score and the mods of lazer squeezed into the fields of
+    stable, so the gateway counts it again, the same way as a play sent by the client.
+    """
+    if not await ensure_osu_file_is_available(bmap.id, expected_md5=bmap.md5):
+        raise ApprovalError("no_map", "The file of the map is not on the server.", 404)
+    osu_file = await asyncio.to_thread((Path.cwd() / f".data/osu/{bmap.id}.osu").read_bytes)
+    try:
+        response = await app.state.services.http_client.post(
+            f"{app.settings.LAZER_GATEWAY_URL}/internal/replay_file",
+            headers={"X-Lazer-Key": app.settings.LAZER_API_KEY},
+            json={
+                "osr": base64.b64encode(osr_bytes).decode(),
+                "osu": base64.b64encode(osu_file).decode(),
+                "beatmap_id": bmap.id, "user_id": player.id, "username": player.name,
+            },
+            timeout=90.0,
+        )
+    except httpx.HTTPError as e:
+        log(f"[replay-approve] lazer gateway not reachable: {e!r}", Ansi.LRED)
+        raise ApprovalError("gateway", "The lazer gateway does not answer.", 503) from e
+    if response.status_code == 422:
+        raise ApprovalError("invalid_replay", "The replay of lazer could not be read.", 422)
+    if response.status_code != 200:
+        raise ApprovalError("gateway", f"The lazer gateway answered {response.status_code}.", 503)
+
+    found = response.json()
+    if found["refused"]:
+        raise ApprovalError("refused", str(found["refused"]), 422)
+    play = found["play"]
+    if not play["passed"]:
+        raise ApprovalError("failed_play", "The play in this replay was failed.", 422)
+
+    frames = base64.b64decode(found["frames"])
+    row = {
+        name: found[name]
+        for name in ("mods", "score", "max_combo", "n300", "n100", "n50", "ngeki", "nkatu", "nmiss", "perfect", "grade")
+    }
+    # the same checksum the play has when the client sends it, so it is never saved twice
+    row |= {
+        "mode": play["mode"],
+        "replay_md5": hashlib.md5(f"lazer:{player.id}:".encode() + frames).hexdigest(),
+    }
+    speed = {"speed": found["speed"]} if found["speed"] else {}
+    kept = {
+        name: play[name]
+        for name in ("total_score", "accuracy", "rank", "mods", "statistics", "maximum_statistics", "client_version")
+    } | {"guessed": found["guessed"], "uploaded": True} | speed
+    return row, frames, {
+        "cheat": bool(play["cheat"]), "unranked": not found["ranked"], "speed": found["speed"],
+        "lazer": lazer_mark(kept), "lazer_data": kept, "combo_of_replay": play["combo_of_replay"],
+    }
+
+
+async def _pending(pending_id: int, *, waiting: bool) -> tuple[Any, Any, Beatmap, Path, bytes]:
+    row = await app.state.services.database.fetch_one(
+        f"SELECT * FROM pending_replays WHERE id = :id{' AND status = 0' if waiting else ''}",
         {"id": pending_id},
     )
     if row is None:
@@ -172,14 +235,144 @@ async def approve_pending_replay(pending_id: int) -> dict[str, Any]:
     osr_file = _pending_file(row["osr_path"])
     if not osr_file.is_file():
         raise ApprovalError("no_replay", f"Replay file {osr_file.name} not found.", 404)
-    osr_bytes = osr_file.read_bytes()
+    return row, player, bmap, osr_file, osr_file.read_bytes()
+
+
+def is_lazer_file(osr_bytes: bytes) -> bool:
+    return len(osr_bytes) > 5 and struct.unpack_from("<i", osr_bytes, 1)[0] >= LAZER_VERSION
+
+
+async def approve_pending_replay(pending_id: int) -> dict[str, Any]:
+    row, player, bmap, osr_file, osr_bytes = await _pending(pending_id, waiting=True)
     # parsing can take a moment on a long replay: keep the server responsive
     played_at, length_ms = await asyncio.to_thread(parse_osr_times, osr_bytes)
-    return await save_replay_score(
-        player, bmap, dict(row), replay_frames(osr_bytes),
+    if not is_lazer_file(osr_bytes):
+        return await save_replay_score(
+            player, bmap, dict(row), replay_frames(osr_bytes),
+            played_at=played_at, length_ms=length_ms,
+            pending_id=pending_id, osr_file=osr_file,
+        )
+
+    counted, frames, options = await _read_lazer_file(player, bmap, osr_bytes)
+    data = options.pop("lazer_data")
+    options.pop("combo_of_replay")
+    result = await save_replay_score(
+        player, bmap, dict(row) | counted, frames,
         played_at=played_at, length_ms=length_ms,
-        pending_id=pending_id, osr_file=osr_file,
+        pending_id=pending_id, osr_file=osr_file, **options,
     )
+    try:
+        await app.state.services.database.execute(
+            "INSERT INTO lazer_scores (score_id, total_score, data) VALUES (:score_id, :total_score, :data)",
+            {
+                "score_id": result["score_id"], "total_score": int(data["total_score"] or 0),
+                "data": json.dumps(data, separators=(",", ":")),
+            },
+        )
+    except Exception as e:
+        # the score itself is saved, only the note that it comes from lazer is lost
+        log(f"[replay-approve] could not mark score {result['score_id']}: {e!r}", Ansi.LRED)
+    return result
+
+
+async def preview_pending_replay(pending_id: int) -> dict[str, Any]:
+    """What accepting a replay would give, without saving anything."""
+    row, player, bmap, _, osr_bytes = await _pending(pending_id, waiting=False)
+    counted, options = dict(row), {}
+    if is_lazer_file(osr_bytes):
+        numbers, _, options = await _read_lazer_file(player, bmap, osr_bytes)
+        counted |= numbers
+    unranked = bool(options.get("unranked"))
+    score = _score_of(player, bmap, counted, cheat=bool(options.get("cheat")))
+    await _count_performance(score, unranked=unranked, speed=options.get("speed"))
+
+    db = app.state.services.database
+    where = {"map_md5": bmap.md5, "mode": score.mode}
+    by_score = score.mode in (GameMode.VANILLA_OSU, GameMode.VANILLA_TAIKO, GameMode.VANILLA_CATCH, GameMode.VANILLA_MANIA)
+    order = "score" if by_score or bmap.status == RankedStatus.Loved else "pp"
+    place = await db.fetch_val(
+        "SELECT COUNT(DISTINCT s.userid) + 1 FROM scores s INNER JOIN users u ON u.id = s.userid "
+        "WHERE s.map_md5 = :map_md5 AND s.mode = :mode AND s.status IN (2, 3) AND u.priv & 1 "
+        f"AND s.userid <> :user_id AND s.{order} > :value",
+        where | {"user_id": player.id, "value": getattr(score, order)},
+    )
+    own = await db.fetch_one(
+        "SELECT id, score, pp, acc, nmiss, grade, mods FROM scores "
+        "WHERE map_md5 = :map_md5 AND mode = :mode AND userid = :user_id AND status IN (2, 3) "
+        "ORDER BY status LIMIT 1",
+        where | {"user_id": player.id},
+    )
+    best = await db.fetch_val(
+        "SELECT MAX(s.pp) FROM scores s INNER JOIN maps m ON m.md5 = s.map_md5 "
+        "WHERE s.userid = :user_id AND s.mode = :mode AND s.status = 2 AND m.status IN (2, 3)",
+        {"user_id": player.id, "mode": score.mode},
+    )
+    saved = await db.fetch_val(
+        "SELECT id FROM scores WHERE online_checksum = :checksum", {"checksum": counted["replay_md5"]},
+    )
+    data = options.get("lazer_data") or {}
+    return {
+        "status": "success",
+        "mode": int(score.mode), "mods": int(score.mods), "score": score.score, "pp": round(score.pp, 2),
+        "stars": round(score.sr, 2), "acc": round(score.acc, 2), "grade": score.grade.name,
+        "n300": score.n300, "n100": score.n100, "n50": score.n50, "nmiss": score.nmiss,
+        "max_combo": score.max_combo, "map_max_combo": bmap.max_combo, "map_status": int(bmap.status),
+        "gives_pp": bmap.awards_ranked_pp and not unranked, "ranked": not unranked,
+        "map_rank": place, "own": dict(own) if own else None, "best_pp": float(best or 0),
+        "saved_as": saved,
+        "lazer": {
+            "mods": data.get("mods"), "speed": data.get("speed"), "client": data.get("client_version"),
+            "total_score": data.get("total_score"), "guessed": data.get("guessed"),
+            "combo_of_replay": options.get("combo_of_replay"),
+        } if data else None,
+    }
+
+
+def _score_of(player: Any, bmap: Beatmap, row: dict[str, Any], *, cheat: bool) -> Score:
+    """The numbers of the row in the mode they belong to."""
+    mods = Mods(int(row["mods"]))
+    mode_vn = int(row["mode"])
+    if mode_vn == 3:  # no relax/autopilot leaderboards in mania
+        mode = GameMode(3)
+    else:
+        mode = GameMode.from_params(mode_vn, mods)
+    if cheat:
+        if mode not in (GameMode.VANILLA_OSU, GameMode.RELAX_OSU):
+            raise ApprovalError("no_cheats", "No cheat ranking for these mods.", 422)
+        mode = GameMode.CHEAT_RELAX_OSU if mods & Mods.RELAX else GameMode.CHEAT_OSU
+
+    score = Score()
+    score.bmap = bmap
+    score.player = player
+    score.mode = mode
+    score.mods = mods
+    score.score = int(row["score"])
+    score.max_combo = int(row["max_combo"])
+    score.n300 = int(row["n300"])
+    score.n100 = int(row["n100"])
+    score.n50 = int(row["n50"])
+    score.nmiss = int(row["nmiss"])
+    score.ngeki = int(row["ngeki"])
+    score.nkatu = int(row["nkatu"])
+    score.perfect = bool(row["perfect"])
+    score.grade = Grade.from_str(row["grade"] or "N")
+    score.pp, score.sr = 0.0, 0.0
+    return score
+
+
+async def _count_performance(score: Score, *, unranked: bool, speed: float | None) -> None:
+    """Accuracy and pp; no pp with mods that do not count."""
+    from app.api.domains.osu import pp_to_float
+
+    bmap = score.bmap
+    score.acc = score.calculate_accuracy()
+    if not unranked and await ensure_osu_file_is_available(bmap.id, expected_md5=bmap.md5):
+        try:
+            score.pp, score.sr = score.calculate_performance(bmap.id, clock_rate=speed)
+        except Exception as e:
+            log(f"[replay-approve] pp calc failed for map {bmap.id}: {e}", Ansi.LYELLOW)
+            score.pp, score.sr = 0.0, 0.0
+    score.pp = pp_to_float(score.pp)
 
 
 async def save_replay_score(
@@ -222,32 +415,8 @@ async def save_replay_score(
     if passed and not osr_bytes:
         raise ApprovalError("no_replay", "A passed play needs a replay.", 422)
 
-    mods = Mods(int(row["mods"]))
-    mode_vn = int(row["mode"])
-    if mode_vn == 3:  # no relax/autopilot leaderboards in mania
-        mode = GameMode(3)
-    else:
-        mode = GameMode.from_params(mode_vn, mods)
-    if cheat:
-        if mode not in (GameMode.VANILLA_OSU, GameMode.RELAX_OSU):
-            raise ApprovalError("no_cheats", "No cheat ranking for these mods.", 422)
-        mode = GameMode.CHEAT_RELAX_OSU if mods & Mods.RELAX else GameMode.CHEAT_OSU
-
-    score = Score()
-    score.bmap = bmap
-    score.player = player
-    score.mode = mode
-    score.mods = mods
-    score.score = int(row["score"])
-    score.max_combo = int(row["max_combo"])
-    score.n300 = int(row["n300"])
-    score.n100 = int(row["n100"])
-    score.n50 = int(row["n50"])
-    score.nmiss = int(row["nmiss"])
-    score.ngeki = int(row["ngeki"])
-    score.nkatu = int(row["nkatu"])
-    score.perfect = bool(row["perfect"])
-    score.grade = Grade.from_str(row["grade"] or "N")
+    score = _score_of(player, bmap, row, cheat=cheat)
+    mods, mode = score.mods, score.mode
     score.passed = passed
     score.lazer = lazer
     score.client_checksum = row["replay_md5"]
@@ -276,15 +445,7 @@ async def save_replay_score(
         ):
             raise ApprovalError("duplicate", "This score already exists on the server.", 409)
 
-        score.acc = score.calculate_accuracy()
-
-        if not unranked and await ensure_osu_file_is_available(bmap.id, expected_md5=bmap.md5):
-            try:
-                score.pp, score.sr = score.calculate_performance(bmap.id, clock_rate=speed)
-            except Exception as e:
-                log(f"[replay-approve] pp calc failed for map {bmap.id}: {e}", Ansi.LYELLOW)
-                score.pp, score.sr = 0.0, 0.0
-        score.pp = pp_to_float(score.pp)
+        await _count_performance(score, unranked=unranked, speed=speed)
 
         if score.passed and not unranked:
             await score.calculate_status()

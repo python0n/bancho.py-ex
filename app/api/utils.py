@@ -203,7 +203,10 @@ async def unrestrict(id: int, userId: int, reason: str) -> str:
     return "success"
 
 async def alert_all(message: str) -> str:
+    from app.usecases.lazer_presence import announce
+
     app.state.sessions.players.enqueue(app.packets.notification(message))
+    await announce(message)
     return "success"
 
 async def givedonator(id: int, duration: any) -> str:
