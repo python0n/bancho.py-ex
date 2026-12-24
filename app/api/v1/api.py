@@ -23,6 +23,7 @@ import app.packets
 import app.settings
 import app.state
 import app.usecases.performance
+import app.usecases.pp_history
 import app.utils
 from app.api.keys import sees_cheats
 from app.constants import regexes
@@ -76,6 +77,7 @@ http_bearer_scheme = HTTPBearer(auto_error=False)
 # GET /get_player_status: return a player's current status, if online.
 # GET /get_player_scores: return a list of best or recent scores for a given player.
 # GET /get_player_most_played: return a list of maps most played by a given player.
+# GET /get_player_pp_history: return the pp of a player on each day of the last year.
 # GET /get_map_info: return information about a given beatmap.
 # GET /get_map_scores: return the best scores for a given beatmap & mode.
 # GET /get_score_info: return information about a given score.
@@ -626,6 +628,32 @@ async def api_get_player_scores(
             "scores": rows,
             "player": player_info,
         },
+    )
+
+
+@router.get("/get_player_pp_history")
+async def api_get_player_pp_history(
+    user_id: int = Query(..., alias="id", ge=3, le=2_147_483_647),
+    mode_arg: int = Query(0, alias="mode", ge=0, le=16),
+    internal: bool = Depends(is_internal_request),
+    cheats: bool = Depends(sees_cheats),
+) -> Response:
+    """Return the pp of a player on each day, from the first one to today."""
+    if mode_arg in (7, 9, 10, 11, 13, 14, 15) or (mode_arg > 11 and not cheats):
+        return ORJSONResponse(
+            {"status": "Invalid gamemode."},
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    player = await app.state.sessions.players.from_cache_or_sql(id=user_id)
+    if player is None or _hidden(player.priv, internal):
+        return ORJSONResponse(
+            {"status": "Player not found."},
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+    return ORJSONResponse(
+        {"status": "success", **await app.usecases.pp_history.fetch(player.id, mode_arg)},
     )
 
 

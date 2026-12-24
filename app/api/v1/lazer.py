@@ -43,6 +43,7 @@ from app.objects.score import Score
 from app.repositories import users as users_repo
 from app.usecases import lazer_presence
 from app.usecases import passwords
+from app.usecases import pp_history
 from app.usecases.lazer_marks import lazer_mark
 from app.usecases.notifications import notify
 from app.usecases.replay_approval import REPLAYS_PATH
@@ -304,6 +305,7 @@ async def lazer_profile_counts(args: ProfileRequest) -> dict[str, object]:
         "months": [dict(row) for row in months],
         "followers": followers,
         "ranks": await _rank_history(args.user_id, args.mode),
+        "pp": await pp_history.fetch(args.user_id, args.mode),
         **await _site_profile(args.user_id),
     }
 
