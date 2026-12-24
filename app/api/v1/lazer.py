@@ -38,6 +38,7 @@ from app.constants.privileges import Privileges
 from app.logging import Ansi
 from app.logging import log
 from app.objects.beatmap import Beatmap
+from app.objects.beatmap import BeatmapSet
 from app.objects.beatmap import ensure_osu_file_is_available
 from app.objects.score import Score
 from app.repositories import users as users_repo
@@ -863,6 +864,18 @@ async def lazer_map_file(args: MapFileRequest) -> dict[str, object]:
         "mode": int(bmap.mode),
         "osu": base64.b64encode(content).decode(),
     }
+
+
+class SetStatusesRequest(BaseModel):
+    set_id: int = Field(ge=1, le=2_147_483_647)
+
+
+@router.post("/set_statuses")
+async def lazer_set_statuses(args: SetStatusesRequest) -> dict[str, dict[int, int]]:
+    """The status of every difficulty of a set at once; empty when there is no such set."""
+    bmap_set = await BeatmapSet.from_bsid(args.set_id)
+    maps = bmap_set.maps if bmap_set is not None else []
+    return {"statuses": {bmap.id: int(bmap.status) for bmap in maps}}
 
 
 class BssMapsRequest(BaseModel):
