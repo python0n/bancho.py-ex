@@ -352,7 +352,9 @@ async def _site_profile(user_id: int) -> dict[str, object]:
             "SELECT COUNT(*) FROM favourites WHERE userid = :user_id", params,
         ),
         "comments": await db.fetch_val(
-            "SELECT COUNT(*) FROM comments WHERE userid = :user_id", params,
+            "SELECT COUNT(*) FROM comments WHERE userid = :user_id "
+            "AND target_type IN ('map', 'song')",
+            params,
         ),
         "online": app.state.sessions.players.get(id=user_id) is not None,
     }
