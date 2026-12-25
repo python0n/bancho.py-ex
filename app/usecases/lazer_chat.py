@@ -487,6 +487,27 @@ async def _like_stable(text: str) -> str:
     )
 
 
+async def room_message(user_id: int, text: str, action: bool, uuid: str) -> dict[str, Any]:
+    """A message for a multiplayer room of lazer: the same rules, but the gateway delivers it."""
+    from app.api.domains.cho import chat_flood_limited
+
+    player = _session(user_id)
+    if player is None:
+        raise MessageRefused("You are not connected to TSG yet, try again in a moment.")
+    text = " ".join(text.split())
+    if not text:
+        raise MessageRefused("The message is empty.")
+    if len(text) > MESSAGE_LENGTH:
+        raise MessageRefused(f"Messages can have up to {MESSAGE_LENGTH} characters.")
+    if player.silenced:
+        raise MessageRefused(REFUSALS["silenced"])
+    if chat_flood_limited(player):
+        raise MessageRefused(REFUSALS["too fast"])
+    if action:
+        text = f"\x01ACTION {await _like_stable(text)}\x01"
+    return {**_message(_next_id(), player, text), "uuid": uuid}
+
+
 async def send(user_id: int, number: int, text: str, action: bool, uuid: str) -> dict[str, Any]:
     """Send a message as a player; returns it, as everybody else sees it."""
     from app.api.domains.cho import SendMessage

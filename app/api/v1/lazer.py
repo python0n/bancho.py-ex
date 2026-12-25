@@ -705,6 +705,19 @@ async def lazer_chat_send(args: MessageRequest) -> dict[str, object]:
         return {"refused": str(e)}
 
 
+@router.post("/chat_room_message")
+async def lazer_chat_room_message(args: MessageRequest) -> dict[str, object]:
+    """A message in a multiplayer room of lazer, which only the gateway knows about."""
+    try:
+        return {
+            "message": await lazer_chat.room_message(
+                args.user_id, args.text, args.action, args.uuid,
+            ),
+        }
+    except lazer_chat.MessageRefused as e:
+        return {"refused": str(e)}
+
+
 @router.post("/chat_read")
 async def lazer_chat_read(args: ReadRequest) -> dict[str, object]:
     await lazer_chat.mark_read(args.user_id, args.channel_id, args.message_id)
