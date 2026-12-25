@@ -89,6 +89,7 @@ _chats: dict[int, Chat] = {}
 
 _events: deque[tuple[int, dict[str, Any]]] = deque(maxlen=2000)
 _last_event = int(time.time() * 1000)  # goes on also over a restart
+BOOT = _last_event  # another one means that rooms of stable are gone
 _new_event = asyncio.Event()
 _last_id = 0
 
@@ -124,12 +125,16 @@ def _message(message_id: int, sender: Player, text: str) -> dict[str, Any]:
     }
 
 
-def _report(message: dict[str, Any], channels: dict[int, int]) -> None:
-    """`channels`: who gets the message and in which channel."""
+def _recognise(message: dict[str, Any]) -> None:
     current = _sending.get()
     if current is not None and current.message is None and message["sender"]["id"] == current.user_id:
         message["uuid"] = current.uuid
         current.message = message
+
+
+def _report(message: dict[str, Any], channels: dict[int, int]) -> None:
+    """`channels`: who gets the message and in which channel."""
+    _recognise(message)
     if channels:
         report({"message": message, "channels": channels})
 
@@ -141,6 +146,12 @@ def on_channel_message(
     message_id = _next_id()
     number = channel_id(channel)
     if number is None:
+        if channel.real_name.startswith("#multi_"):
+            from app.usecases import lazer_multi
+
+            message = _message(message_id, sender, text)
+            _recognise(message)
+            lazer_multi.on_message(channel, message, only)
         return message_id
     listeners = {
         chat.user_id: number
@@ -178,14 +189,17 @@ def _blocks(user_id: int, other_id: int) -> bool:
 async def events(after: int, wait: float) -> dict[str, Any]:
     """What happened since `after`, waiting a while when there is nothing yet."""
     if after > _last_event or after <= 0:  # the gateway has just started
-        return {"last": _last_event, "events": []}
+        return {"boot": BOOT, "last": _last_event, "events": []}
     if after == _last_event:
         _new_event.clear()
         try:
             await asyncio.wait_for(_new_event.wait(), wait)
         except asyncio.TimeoutError:
             pass
-    return {"last": _last_event, "events": [event for number, event in _events if number > after]}
+    return {
+        "boot": BOOT, "last": _last_event,
+        "events": [event for number, event in _events if number > after],
+    }
 
 
 # --- who is here ----------------------------------------------------------
@@ -515,6 +529,15 @@ async def room_message(
     return {**_message(_next_id(), player, text), "uuid": uuid}
 
 
+async def _checked(text: str, action: bool) -> str:
+    text = " ".join(text.split())
+    if not text:
+        raise MessageRefused("The message is empty.")
+    if len(text) > MESSAGE_LENGTH:
+        raise MessageRefused(f"Messages can have up to {MESSAGE_LENGTH} characters.")
+    return f"\x01ACTION {await _like_stable(text)}\x01" if action else text
+
+
 async def send(user_id: int, number: int, text: str, action: bool, uuid: str) -> dict[str, Any]:
     """Send a message as a player; returns it, as everybody else sees it."""
     from app.api.domains.cho import SendMessage
@@ -523,13 +546,7 @@ async def send(user_id: int, number: int, text: str, action: bool, uuid: str) ->
     player = _session(user_id)
     if player is None:
         raise MessageRefused("You are not connected to TSG yet, try again in a moment.")
-    text = " ".join(text.split())
-    if not text:
-        raise MessageRefused("The message is empty.")
-    if len(text) > MESSAGE_LENGTH:
-        raise MessageRefused(f"Messages can have up to {MESSAGE_LENGTH} characters.")
-    if action:
-        text = f"\x01ACTION {await _like_stable(text)}\x01"
+    text = await _checked(text, action)
 
     handler: type[SendMessage] | type[SendPrivateMessage]
     if number > PM_CHANNELS:
@@ -544,9 +561,16 @@ async def send(user_id: int, number: int, text: str, action: bool, uuid: str) ->
         player.join_channel(found)  # nothing happens when already there
         recipient, handler = found.real_name, SendMessage
 
+    return {**await _write(player, handler, recipient, text, uuid), "channel": number}
+
+
+async def _write(
+    player: Player, handler: type[SendMessage] | type[SendPrivateMessage], recipient: str, text: str,
+    uuid: str,
+) -> dict[str, Any]:
     packet = handler.__new__(handler)
     packet.msg = app.packets.Message(player.name, text, recipient, player.id)
-    current = _Sending(user_id, uuid)
+    current = _Sending(player.id, uuid)
     token = _sending.set(current)
     try:
         reason = await packet.handle(player)
@@ -554,4 +578,14 @@ async def send(user_id: int, number: int, text: str, action: bool, uuid: str) ->
         _sending.reset(token)
     if current.message is None:
         raise MessageRefused(REFUSALS.get(reason or "", "The message could not be sent."))
-    return {**current.message, "channel": number}
+    return current.message
+
+
+async def send_to_match(user_id: int, text: str, action: bool, uuid: str) -> dict[str, Any]:
+    """A message in the room of stable where the player is, also a command of the bot."""
+    from app.api.domains.cho import SendMessage
+
+    player = _session(user_id)
+    if player is None or player.match is None:
+        raise MessageRefused("You are not in this room any more.")
+    return await _write(player, SendMessage, "#multiplayer", await _checked(text, action), uuid)

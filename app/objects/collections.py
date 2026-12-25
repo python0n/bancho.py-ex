@@ -135,6 +135,10 @@ class Matches(list[Match | None]):
         for i, _m in enumerate(self):
             if match is _m:
                 self[i] = None
+                if match is not None:
+                    from app.usecases import lazer_multi
+
+                    lazer_multi.on_gone(match)
                 break
 
         # Clean up seq mapping
@@ -198,7 +202,11 @@ class Players(list[Player]):
         id: int | None = None,
         name: str | None = None,
     ) -> Player | None:
-        """Get a player by token, id, or name from cache."""
+        """Get a player by token, id, or name from cache.
+
+        One account may have many tourney clients open; by id and name the game itself comes first.
+        """
+        tourney_client: Player | None = None
         for player in self:
             if token is not None:
                 if player.token == token:
@@ -208,12 +216,16 @@ class Players(list[Player]):
                     return player
             elif id is not None:
                 if player.id == id:
-                    return player
+                    if not player.is_tourney_client:
+                        return player
+                    tourney_client = tourney_client or player
             elif name is not None:
                 if player.safe_name == make_safe_name(name):
-                    return player
+                    if not player.is_tourney_client:
+                        return player
+                    tourney_client = tourney_client or player
 
-        return None
+        return tourney_client
 
     async def get_sql(
         self,

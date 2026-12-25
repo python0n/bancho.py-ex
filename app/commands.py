@@ -69,6 +69,7 @@ from app.repositories import maps as maps_repo
 from app.repositories import tourney_pool_maps as tourney_pool_maps_repo
 from app.repositories import tourney_pools as tourney_pools_repo
 from app.repositories import users as users_repo
+from app.usecases import lazer_multi
 from app.usecases.performance import ScoreParams
 
 from app.objects.channel import Channel
@@ -2045,6 +2046,7 @@ async def mp_host(ctx: Context, match: Match) -> str | None:
 async def mp_randpw(ctx: Context, match: Match) -> str | None:
     """Randomize the current match's password."""
     match.passwd = secrets.token_hex(8)
+    match.enqueue_state(lobby=True)
     return "Match password randomized."
 
 
@@ -2066,6 +2068,7 @@ async def mp_invite(ctx: Context, match: Match) -> str | None:
         return "You can't invite yourself!"
 
     target.enqueue(app.packets.match_invite(ctx.player, target.name))
+    lazer_multi.on_invite(ctx.player, target)
     return f"Invited {target} to the match."
 
 
@@ -2134,25 +2137,19 @@ async def mp_listref(ctx: Context, match: Match) -> str | None:
 @mp_commands.add(Privileges.UNRESTRICTED)
 @ensure_match
 async def mp_lock(ctx: Context, match: Match) -> str | None:
-    """Lock all unused slots in the current match."""
-    for slot in match.slots:
-        if slot.status == SlotStatus.open:
-            slot.status = SlotStatus.locked
-
-    match.enqueue_state()
-    return "All unused slots locked."
+    """Stop players from changing their team and slot (!mp size closes slots)."""
+    match.locked = True
+    match.enqueue_state(lobby=False)
+    return "Locked the match."
 
 
 @mp_commands.add(Privileges.UNRESTRICTED)
 @ensure_match
 async def mp_unlock(ctx: Context, match: Match) -> str | None:
-    """Unlock locked slots in the current match."""
-    for slot in match.slots:
-        if slot.status == SlotStatus.locked:
-            slot.status = SlotStatus.open
-
-    match.enqueue_state()
-    return "All locked slots unlocked."
+    """Let players change their team and slot again."""
+    match.locked = False
+    match.enqueue_state(lobby=False)
+    return "Unlocked the match."
 
 
 @mp_commands.add(Privileges.UNRESTRICTED)
@@ -2163,6 +2160,7 @@ async def mp_teams(ctx: Context, match: Match) -> str | None:
         return "Invalid syntax: !mp teams <type>"
 
     team_type = ctx.args[0]
+    before = match.team_type
 
     if team_type in ("ffa", "freeforall", "head-to-head"):
         match.team_type = MatchTeamTypes.head_to_head
@@ -2174,6 +2172,9 @@ async def mp_teams(ctx: Context, match: Match) -> str | None:
         match.team_type = MatchTeamTypes.tag_team_vs
     else:
         return "Unknown team type. (ffa, tag, teams, tag-teams)"
+    if lazer_multi.keeps_out(match, match.team_type, match.win_condition):
+        match.team_type = before
+        return None
 
     # find the new appropriate default team.
     # defaults are (ffa: neutral, teams: red).
@@ -2229,6 +2230,9 @@ async def mp_condition(ctx: Context, match: Match) -> str | None:
             match.win_condition = MatchWinConditions.scorev2
         else:
             return "Invalid win condition. (score, acc, combo, scorev2, *pp)"
+        if lazer_multi.keeps_out(match, match.team_type, match.win_condition):
+            match.win_condition = MatchWinConditions.score
+            return None
 
     match.enqueue_state(lobby=False)
     return "Match win condition updated."
@@ -2726,6 +2730,7 @@ async def mp_set(ctx: Context, match: Match) -> str | None:
     if not ctx.args or len(ctx.args) > 3:
         return "Invalid syntax: !mp set <teammode> [scoremode] [size]"
 
+    before = match.team_type, match.win_condition
     # team mode (required, accepts int 0-3 or name)
     team_type_str = ctx.args[0]
     if team_type_str in ("0", "ffa", "head-to-head"):
@@ -2752,6 +2757,10 @@ async def mp_set(ctx: Context, match: Match) -> str | None:
             match.win_condition = MatchWinConditions.scorev2
         else:
             return "Unknown score mode (0=score, 1=acc, 2=combo, 3=scorev2)."
+
+    if lazer_multi.keeps_out(match, match.team_type, match.win_condition):
+        match.team_type, match.win_condition = before
+        return None
 
     # size (optional)
     if len(ctx.args) >= 3:

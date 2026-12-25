@@ -74,6 +74,7 @@ from app.repositories import mail as mail_repo
 from app.repositories import users as users_repo
 from app.state import services
 from app.usecases import lazer_chat
+from app.usecases import lazer_multi
 from app.usecases import lazer_spectate
 from app.usecases import passwords
 from app.usecases.performance import ScoreParams
@@ -872,6 +873,8 @@ async def handle_osu_login_request(
     # disallow multiple sessions from a single user
     # with the exception of tourney spectator clients
     player = app.state.sessions.players.get(name=login_data["username"])
+    if player is not None and player.is_tourney_client:
+        player = None  # only tourney clients are open, the game may join them
     chat_takeover = None
     irc = getattr(app.state.services, "irc", None)
     if (
@@ -1693,17 +1696,22 @@ class MatchCreate(BasePacket):
         app.state.sessions.matches.register(match_id, seq_id)
         app.state.sessions.channels.append(chat_channel)
         match.chat = chat_channel
-
+        # "Max Players" of the new game: the slots above it come locked
+        for slot, status in zip(match.slots[1:], self.match_data.slot_statuses[1:]):
+            if status == SlotStatus.locked:
+                slot.status = SlotStatus.locked
 
         # taksiegra: create stable web_id for this lobby (stored in DB)
         try:
             match.web_id = await services.database.execute(
-                "INSERT INTO mp_matches (bancho_slot, name, creator_id, created_at, ended_at) "
-                "VALUES (:bancho_slot, :name, :creator_id, NOW(), NULL)",
+                "INSERT INTO mp_matches (bancho_slot, name, creator_id, created_at, ended_at, hidden) "
+                "VALUES (:bancho_slot, :name, :creator_id, NOW(), NULL, :hidden)",
                 {
                     "bancho_slot": match_id + 1,
                     "name": match.name,
                     "creator_id": player.id,
+                    # "Make match history publicly viewable" was not chosen
+                    "hidden": int(not match.has_public_history),
                 },
             )
         except Exception as exc:
@@ -1823,7 +1831,7 @@ class MatchChangeSlot(BasePacket):
         if player.match is None:
             return
 
-        if player.match.in_progress:
+        if player.match.in_progress or (player.match.locked and player is not player.match.host):
             return
 
         # read new slot ID
@@ -1976,6 +1984,12 @@ class MatchChangeSettings(BasePacket):
                 player.match.map_name = self.match_data.map_name
                 player.match.mode = GameMode(self.match_data.mode)
 
+        if lazer_multi.keeps_out(
+            player.match, self.match_data.team_type, self.match_data.win_condition,
+        ):
+            self.match_data.team_type = player.match.team_type
+            self.match_data.win_condition = player.match.win_condition
+
         if player.match.team_type != self.match_data.team_type:
             # if theres currently a scrim going on, only allow
             # team type to change by using the !mp teams command.
@@ -2035,7 +2049,8 @@ class MatchStart(BasePacket):
             log(f"{player} attempted to start match as non-host.", Ansi.LYELLOW)
             return
 
-        player.match.start()
+        # players who are not ready stay in the room, as on bancho
+        player.match.start(only_ready=True)
 
 
 # osu! score frame: time, id, n300, n100, n50, geki, katu, miss, score,
@@ -2078,6 +2093,9 @@ class MatchScoreUpdate(BasePacket):
             }
             if slot.failed and hp > 0:
                 slot.failed = False  # revived
+            lazer_multi.on_frame(player.match, slot, {
+                **slot.last_score_frame, "combo": _combo, "time": _time,
+            })
 
         # if scorev2 is enabled, read an extra 8 bytes.
         buf = bytearray(b"0\x00\x00")
@@ -2088,7 +2106,8 @@ class MatchScoreUpdate(BasePacket):
         player.match.enqueue(bytes(buf), lobby=False)
         # also send to tourney spectators watching this player
         for spectator in player.spectators:
-            spectator.enqueue(bytes(buf))
+            if spectator not in player.match.chat:  # these already have it
+                spectator.enqueue(bytes(buf))
 
 
 @register(ClientPackets.MATCH_COMPLETE)
@@ -2102,6 +2121,7 @@ class MatchComplete(BasePacket):
             return
 
         slot.status = SlotStatus.complete
+        lazer_multi.on_change(player.match)
         # ends the game (results, history, scores) once nobody is playing
         player.match.check_complete()
 
@@ -2228,6 +2248,7 @@ class MatchSkipRequest(BasePacket):
 
         slot.skipped = True
         player.match.enqueue(app.packets.match_player_skipped(player.id), lobby=False)
+        lazer_multi.on_change(player.match)
         player.match.check_all_skipped()
 
 
@@ -2359,7 +2380,7 @@ class TourneyMatchLeaveChannel(BasePacket):
 
         # attempt to join match chan
         player.leave_channel(match.chat)
-        match.tourney_clients.remove(player.id)
+        match.forget_tourney_client(player.id)
 
 
 @register(ClientPackets.FRIEND_ADD)
@@ -2407,7 +2428,7 @@ class MatchChangeTeam(BasePacket):
         if player.match is None:
             return
 
-        if player.match.in_progress:
+        if player.match.in_progress or (player.match.locked and player is not player.match.host):
             return
 
         # toggle team
@@ -2523,6 +2544,7 @@ class MatchInvite(BasePacket):
             return
 
         target.enqueue(app.packets.match_invite(player, target.name))
+        lazer_multi.on_invite(player, target)
         player.update_latest_activity_soon()
 
         log(f"{player} invited {target} to their match.")

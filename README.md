@@ -66,7 +66,11 @@ changelog.
 - Match history in `mp_match_games`, `mp_match_scores` and `mp_match_events`; the match chat in
   `mp_match_chat`, with `!mp password` masked, visible only to staff.
 - Matches can be hidden by staff.
-- Tournament client: login, `TOURNAMENT` and `TOURNEY_MANAGER` privileges, scores for spectators.
+- Matches started as private are shown on the website only to staff and those who played in them.
+- Players of lazer can join the same matches (`app/usecases/lazer_multi.py`), except Tag and win conditions
+  other than score.
+- Tournament client: login next to a normal game, `TOURNAMENT` and `TOURNEY_MANAGER` privileges, scores for
+  spectators, and players can be swapped between its windows during a map.
 
 ### IRC
 - The same rules as in the game: silence, read only channels, blocked private messages,

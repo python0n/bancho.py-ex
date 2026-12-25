@@ -7,6 +7,7 @@ from datetime import datetime as datetime
 from datetime import timedelta as timedelta
 from enum import IntEnum
 from enum import unique
+from types import ModuleType
 from typing import TYPE_CHECKING
 from typing import TypedDict
 
@@ -85,6 +86,13 @@ class MatchTeamTypes(IntEnum):
     tag_coop = 1
     team_vs = 2
     tag_team_vs = 3
+
+
+def lazer_multi() -> ModuleType:
+    """Imported late, it needs the classes from here."""
+    from app.usecases import lazer_multi
+
+    return lazer_multi
 
 
 class Slot:
@@ -199,6 +207,9 @@ class Match:
         self.team_type = team_type
         self.win_condition = win_condition
 
+        # !mp lock: players can't change their team or slot
+        self.locked = False
+
         self.in_progress = False
         self.starting: StartingTimers | None = None
         self.seed = seed  # used for mania random mod
@@ -220,6 +231,9 @@ class Match:
         self._game_insert: asyncio.Task | None = None
         self._all_loaded_sent = False
         self._skip_sent = False
+        # for players of lazer in the room, see usecases/lazer_multi.py
+        self.games_finished = 0
+        self.last_results: list[dict] = []
 
         # made with !mp make: stays open while empty and closes after
         # EMPTY_MATCH_TIMEOUT, like official bancho
@@ -289,6 +303,11 @@ class Match:
         if any(s.player is not None and s.player.id == player.id for s in self.slots):
             return True
         return bool(player.priv & Privileges.TOURNEY_MANAGER)
+
+    def forget_tourney_client(self, player_id: int) -> None:
+        """Called when a tourney client leaves; the account may have more of them here."""
+        if not any(p.id == player_id and p.is_tourney_client for p in self.chat.players):
+            self.tourney_clients.discard(player_id)
 
     def get_slot(self, player: Player) -> Slot | None:
         """Return the slot containing a given player."""
@@ -362,6 +381,8 @@ class Match:
         if lobby and lchan and lchan.players:
             lchan.enqueue(app.packets.update_match(self, send_pw=False))
 
+        lazer_multi().on_change(self)
+
     def unready_players(self, expected: SlotStatus = SlotStatus.ready) -> None:
         """Unready any players in the `expected` state."""
         for s in self.slots:
@@ -383,9 +404,13 @@ class Match:
             mods |= Mods.SCOREV2
         return mods
 
-    def start(self) -> None:
-        """Start the match for all ready players with the map."""
-        no_map: list[int] = []
+    def start(self, only_ready: bool = False) -> None:
+        """Start the match for everybody with the map, or only for those who are ready.
+
+        The host starts it in the game for the ready ones (osu! wiki, "Multiplayer"),
+        a referee with !mp start for everybody.
+        """
+        waiting: list[int] = []
 
         for s in self.slots:
             s.loaded = False
@@ -394,10 +419,10 @@ class Match:
             s.last_score_frame = None
             # start each player who has the map.
             if s.player is not None:
-                if s.status != SlotStatus.no_map:
+                if s.status == SlotStatus.ready or not only_ready and s.status != SlotStatus.no_map:
                     s.status = SlotStatus.playing
                 else:
-                    no_map.append(s.player.id)
+                    waiting.append(s.player.id)
 
         self.in_progress = True
         self._all_loaded_sent = False
@@ -423,7 +448,7 @@ class Match:
                 except Exception as exc:
                     print(f"[mp] Failed to insert mp_match_games: {exc}", flush=True)
             self._game_insert = asyncio.create_task(_record_game())
-        self.enqueue(app.packets.match_start(self), immune=no_map, lobby=False)
+        self.enqueue(app.packets.match_start(self), immune=waiting, lobby=False)
         self.enqueue_state()
 
     # ------------------------------------------------------------ game flow
@@ -437,6 +462,7 @@ class Match:
             return
         self._all_loaded_sent = True
         self.enqueue(app.packets.match_all_players_loaded(), lobby=False)
+        lazer_multi().on_change(self)
 
     def check_all_skipped(self) -> None:
         if not self.in_progress or self._skip_sent:
@@ -446,6 +472,7 @@ class Match:
             return
         self._skip_sent = True
         self.enqueue(app.packets.match_skip(), lobby=False)
+        lazer_multi().on_change(self)
 
     def check_complete(self) -> None:
         """Finish the game once nobody is still playing."""
@@ -466,6 +493,8 @@ class Match:
         results = [self._result_of(s) for s in was_playing]
         if results:
             self._announce_results(results)
+            self.games_finished += 1
+            self.last_results = lazer_multi().results_of(results)
 
         self.unready_players(expected=SlotStatus.complete)
         self.reset_players_loaded_status()

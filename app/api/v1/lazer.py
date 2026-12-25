@@ -45,6 +45,7 @@ from app.repositories import users as users_repo
 from app.usecases import lazer_bss
 from app.usecases import lazer_chat
 from app.usecases import lazer_matches
+from app.usecases import lazer_multi
 from app.usecases import lazer_presence
 from app.usecases import lazer_spectate
 from app.usecases import map_status
@@ -814,6 +815,107 @@ async def lazer_chat_read(args: ReadRequest) -> dict[str, object]:
 async def lazer_chat_events(args: ChatEventsRequest) -> dict[str, object]:
     """The gateway always waits here for new messages."""
     return await lazer_chat.events(args.after, args.wait)
+
+
+# --- rooms shared with stable ---------------------------------------------
+
+
+class RoomPlayer(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+
+
+class RoomJoinRequest(RoomPlayer):
+    room: int
+    password: str = Field("", max_length=100)
+
+
+class ChosenMap(BaseModel):
+    map_id: int = Field(ge=1, le=2_147_483_647)
+    md5: str = Field(pattern="^[0-9a-f]{32}$")
+    mode: int = Field(ge=0, le=3)
+    mods: int = Field(0, ge=0, lt=2**31)
+    freemods: bool = False
+
+
+class RoomCreateRequest(RoomPlayer, ChosenMap):
+    name: str = Field(min_length=1, max_length=50)
+    password: str = Field("", max_length=64)
+    teams: bool = False
+    size: int = Field(16, ge=2, le=16)
+
+
+class RoomChangeRequest(RoomPlayer):
+    name: str | None = Field(None, min_length=1, max_length=50)
+    password: str | None = Field(None, max_length=64)
+    teams: bool | None = None
+    size: int | None = Field(None, ge=2, le=16)
+    chosen: ChosenMap | None = None
+
+
+class RoomActionRequest(RoomPlayer):
+    action: str = Field(max_length=16)
+    value: int = Field(0, ge=0, le=2_147_483_647)
+
+
+class RoomTextRequest(RoomPlayer):
+    text: str = Field(max_length=2000)
+    action: bool = False
+    uuid: str = Field("", max_length=64)
+
+
+class RoomFrameRequest(RoomPlayer):
+    time: int = Field(ge=-(2**31), lt=2**31)
+    score: dict[str, int]
+
+
+async def _room(coroutine: Any) -> dict[str, object]:
+    try:
+        return {"room": await coroutine}
+    except lazer_multi.Refused as e:
+        return {"refused": str(e)}
+
+
+@router.post("/room_list")
+async def lazer_room_list() -> dict[str, object]:
+    return {"boot": lazer_chat.BOOT, "rooms": lazer_multi.everything()}
+
+
+@router.post("/room_join")
+async def lazer_room_join(args: RoomJoinRequest) -> dict[str, object]:
+    return await _room(lazer_multi.join(args.user_id, args.room, args.password))
+
+
+@router.post("/room_create")
+async def lazer_room_create(args: RoomCreateRequest) -> dict[str, object]:
+    return await _room(lazer_multi.create(**args.model_dump()))
+
+
+@router.post("/room_change")
+async def lazer_room_change(args: RoomChangeRequest) -> dict[str, object]:
+    return await _room(lazer_multi.change(**args.model_dump()))
+
+
+@router.post("/room_do")
+async def lazer_room_do(args: RoomActionRequest) -> dict[str, object]:
+    return await _room(lazer_multi.do(args.user_id, args.action, args.value))
+
+
+@router.post("/room_say")
+async def lazer_room_say(args: RoomTextRequest) -> dict[str, object]:
+    try:
+        return {
+            "message": await lazer_chat.send_to_match(
+                args.user_id, args.text, args.action, args.uuid,
+            ),
+        }
+    except lazer_chat.MessageRefused as e:
+        return {"refused": str(e)}
+
+
+@router.post("/room_frame")
+async def lazer_room_frame(args: RoomFrameRequest) -> dict[str, object]:
+    await lazer_multi.frame(args.user_id, args.time, args.score)
+    return {}
 
 
 # --- clans ----------------------------------------------------------------

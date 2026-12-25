@@ -425,6 +425,12 @@ class Player:
         while self.channels:
             self.leave_channel(self.channels[0], kick=False)
 
+        if self.is_tourney_client:
+            # otherwise the player could not take a slot in this match later
+            for match in app.state.sessions.matches:
+                if match is not None:
+                    match.forget_tourney_client(self.id)
+
         # remove from playerlist and
         # enqueue logout to all users.
         app.state.sessions.players.remove(self)
@@ -935,12 +941,20 @@ class Player:
                 channel.topic,
                 len(channel.players),
             )
-            fellow = app.packets.fellow_spectator_left(player.id)
+            # another tourney client of the same account may still be watching. The game
+            # knows spectators by id, so told that this one left it would stop sending frames
+            still_here = any(spectator.id == player.id for spectator in self.spectators)
+            fellow = b"" if still_here else app.packets.fellow_spectator_left(player.id)
 
             self.enqueue(channel_info)
 
             for spectator in self.spectators:
                 spectator.enqueue(fellow + channel_info)
+
+            if still_here:
+                lazer_spectate.on_watchers(self)
+                log(f"{player} is no longer spectating {self}, another client of theirs is.")
+                return
 
         self.enqueue(app.packets.spectator_left(player.id))
         lazer_spectate.on_watchers(self)
