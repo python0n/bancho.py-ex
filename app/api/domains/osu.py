@@ -84,7 +84,7 @@ from app.repositories.achievements import Achievement
 from app.usecases import achievements as achievements_usecases
 from app.usecases import map_preview
 from app.usecases import passwords
-from app.usecases.vanilla_scoring import commit_vanilla_score, DuplicateVanillaScore
+from app.usecases.vanilla_scoring import SCORES_WRITE, commit_vanilla_score, DuplicateVanillaScore
 from app.usecases.vanilla_replay import stage_vanilla_replay
 from app.usecases.vanilla_replay_links_preview import (
     make_replay_intent, finalize_linked_replay,
@@ -2314,7 +2314,7 @@ if(not app.settings.DISALLOW_OLD_CLIENTS):
                 # Lock + reset + INSERT atomowo w jednej transakcji.
                 if not _vanilla_submission:
                     pp_db = pp_to_db(score.pp)
-                    async with app.state.services.database.transaction():
+                    async with SCORES_WRITE, app.state.services.database.transaction():
                         await app.state.services.database.fetch_one(
                             "SELECT id FROM users WHERE id = :user_id FOR UPDATE",
                             {"user_id": score.player.id},
@@ -3145,7 +3145,7 @@ async def osuSubmitModularSelector(
             # Lock + reset WSZYSTKICH BEST/SCORE_BEST + INSERT atomowo.
             if not _vanilla_submission:
                 pp_db = pp_to_db(score.pp)
-                async with app.state.services.database.transaction():
+                async with SCORES_WRITE, app.state.services.database.transaction():
                     await app.state.services.database.fetch_one(
                         "SELECT id FROM users WHERE id = :user_id FOR UPDATE",
                         {"user_id": score.player.id},

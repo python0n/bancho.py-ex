@@ -39,7 +39,7 @@ from app.objects.score import Score
 from app.objects.score import SubmissionStatus
 from app.repositories import stats as stats_repo
 from app.usecases.lazer_marks import lazer_mark
-from app.usecases.vanilla_scoring import commit_vanilla_score, DuplicateVanillaScore
+from app.usecases.vanilla_scoring import SCORES_WRITE, commit_vanilla_score, DuplicateVanillaScore
 
 REPLAYS_PATH = Path.cwd() / ".data/osr"
 PENDING_PATH = REPLAYS_PATH / "pending"
@@ -525,7 +525,7 @@ async def save_replay_score(
             # retain the durable stage for linked recovery. Do not discard.
         else:
             # RX/AP: preserve the existing approval transaction unchanged.
-            async with db.transaction():
+            async with SCORES_WRITE, db.transaction():
                 await db.fetch_one(
                     "SELECT id FROM users WHERE id = :user_id FOR UPDATE",
                     {"user_id": player.id},

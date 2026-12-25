@@ -44,6 +44,7 @@ from app.objects.score import Score
 from app.repositories import users as users_repo
 from app.usecases import lazer_bss
 from app.usecases import lazer_chat
+from app.usecases import lazer_matches
 from app.usecases import lazer_presence
 from app.usecases import lazer_spectate
 from app.usecases import map_status
@@ -705,13 +706,98 @@ async def lazer_chat_send(args: MessageRequest) -> dict[str, object]:
         return {"refused": str(e)}
 
 
+# --- matches --------------------------------------------------------------
+
+
+class MatchOpenRequest(BaseModel):
+    user_id: int
+    name: str = Field(max_length=200)
+
+
+class MatchRequest(BaseModel):
+    match_id: int | None = None
+
+
+class MatchNameRequest(BaseModel):
+    match_id: int
+    name: str = Field(max_length=200)
+
+
+class MatchEventRequest(BaseModel):
+    match_id: int
+    type: str = Field(max_length=32)
+    user_id: int
+
+
+class MatchGameRequest(BaseModel):
+    match_id: int
+    map_id: int
+    md5: str = Field(pattern="^[0-9a-f]{32}$")
+    mode: int = Field(ge=0, le=3)
+    mods: int = Field(0, ge=0, lt=2**31)
+    team_type: int = Field(0, ge=0, le=3)
+
+
+class MatchScore(BaseModel):
+    user_id: int
+    score_id: int
+    team: int = Field(0, ge=0, le=2)
+
+
+class MatchGameEndRequest(BaseModel):
+    game_id: int
+    scores: list[MatchScore] = Field(default_factory=list, max_length=100)
+
+
+@router.post("/match_open")
+async def lazer_match_open(args: MatchOpenRequest) -> dict[str, int]:
+    return {"match_id": await lazer_matches.open_match(args.user_id, args.name)}
+
+
+@router.post("/match_name")
+async def lazer_match_name(args: MatchNameRequest) -> dict[str, int]:
+    await lazer_matches.rename(args.match_id, args.name)
+    return {}
+
+
+@router.post("/match_event")
+async def lazer_match_event(args: MatchEventRequest) -> dict[str, int]:
+    await lazer_matches.add_event(args.match_id, args.type, args.user_id)
+    return {}
+
+
+@router.post("/match_game")
+async def lazer_match_game(args: MatchGameRequest) -> dict[str, int]:
+    game_id = await lazer_matches.begin_game(
+        args.match_id, args.map_id, args.md5, args.mode, args.mods, args.team_type,
+    )
+    return {"game_id": game_id}
+
+
+@router.post("/match_game_end")
+async def lazer_match_game_end(args: MatchGameEndRequest) -> dict[str, int]:
+    await lazer_matches.end_game(args.game_id, [score.model_dump() for score in args.scores])
+    return {}
+
+
+@router.post("/match_close")
+async def lazer_match_close(args: MatchRequest) -> dict[str, int]:
+    """Without a number: every room, after a restart of the gateway."""
+    await lazer_matches.close(args.match_id)
+    return {}
+
+
+class RoomMessageRequest(MessageRequest):
+    match_id: int | None = None
+
+
 @router.post("/chat_room_message")
-async def lazer_chat_room_message(args: MessageRequest) -> dict[str, object]:
+async def lazer_chat_room_message(args: RoomMessageRequest) -> dict[str, object]:
     """A message in a multiplayer room of lazer, which only the gateway knows about."""
     try:
         return {
             "message": await lazer_chat.room_message(
-                args.user_id, args.text, args.action, args.uuid,
+                args.user_id, args.text, args.action, args.uuid, args.match_id,
             ),
         }
     except lazer_chat.MessageRefused as e:

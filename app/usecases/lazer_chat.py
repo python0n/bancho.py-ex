@@ -487,7 +487,9 @@ async def _like_stable(text: str) -> str:
     )
 
 
-async def room_message(user_id: int, text: str, action: bool, uuid: str) -> dict[str, Any]:
+async def room_message(
+    user_id: int, text: str, action: bool, uuid: str, match_id: int | None = None,
+) -> dict[str, Any]:
     """A message for a multiplayer room of lazer: the same rules, but the gateway delivers it."""
     from app.api.domains.cho import chat_flood_limited
 
@@ -505,6 +507,10 @@ async def room_message(user_id: int, text: str, action: bool, uuid: str) -> dict
         raise MessageRefused(REFUSALS["too fast"])
     if action:
         text = f"\x01ACTION {await _like_stable(text)}\x01"
+    if match_id is not None:  # read only by the staff, like the chat of matches in stable
+        from app.objects.channel import save_match_message
+
+        await save_match_message(match_id, user_id, text, hidden=False)
     return {**_message(_next_id(), player, text), "uuid": uuid}
 
 

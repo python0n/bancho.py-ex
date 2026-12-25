@@ -626,3 +626,78 @@ CREATE TABLE IF NOT EXISTS bss_map_ids (
     PRIMARY KEY (map_id),
     KEY idx_bss_map_ids_set (set_id)
 ) ENGINE=InnoDB;
+
+# v5.34.0
+# history of multiplayer matches, now also of rooms in lazer
+CREATE TABLE IF NOT EXISTS mp_matches (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    bancho_slot TINYINT UNSIGNED NOT NULL,
+    name VARCHAR(128) NOT NULL,
+    creator_id INT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ended_at DATETIME NULL,
+    hidden TINYINT(1) DEFAULT 0,
+    PRIMARY KEY (id),
+    KEY idx_slot_active (bancho_slot, ended_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS mp_match_events (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    match_id BIGINT UNSIGNED NOT NULL,
+    type VARCHAR(32) NOT NULL,
+    user_id INT NULL,
+    data VARCHAR(512) NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY match_id (match_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS mp_match_games (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    match_id BIGINT UNSIGNED NOT NULL,
+    map_id INT NOT NULL,
+    map_md5 VARCHAR(32) NOT NULL,
+    mode TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    scoring_type TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    team_type TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ended_at DATETIME NULL,
+    mods INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (id),
+    KEY match_id (match_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS mp_match_scores (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    game_id BIGINT UNSIGNED NOT NULL,
+    user_id INT NOT NULL,
+    score BIGINT NOT NULL DEFAULT 0,
+    acc FLOAT NOT NULL DEFAULT 0,
+    max_combo INT NOT NULL DEFAULT 0,
+    mods INT NOT NULL DEFAULT 0,
+    n300 INT NOT NULL DEFAULT 0,
+    n100 INT NOT NULL DEFAULT 0,
+    n50 INT NOT NULL DEFAULT 0,
+    nmiss INT NOT NULL DEFAULT 0,
+    ngeki INT NOT NULL DEFAULT 0,
+    nkatu INT NOT NULL DEFAULT 0,
+    grade VARCHAR(4) NOT NULL DEFAULT 'N',
+    passed TINYINT(1) NOT NULL DEFAULT 0,
+    team TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY (id),
+    KEY game_id (game_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS mp_match_chat (
+    id INT NOT NULL AUTO_INCREMENT,
+    match_id INT NOT NULL,
+    user_id INT NOT NULL,
+    msg TEXT NOT NULL,
+    hidden TINYINT(1) NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY mp_match_chat_match_index (match_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+ALTER TABLE mp_matches ADD COLUMN lazer TINYINT(1) NOT NULL DEFAULT 0;
+ALTER TABLE mp_match_scores ADD COLUMN score_id BIGINT UNSIGNED NULL;

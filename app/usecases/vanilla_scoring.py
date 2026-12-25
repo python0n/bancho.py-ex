@@ -16,6 +16,8 @@ from collections.abc import AsyncIterator
 from decimal import Decimal
 from typing import Iterable
 
+from pymysql.err import OperationalError
+
 
 @dataclass(frozen=True)
 class ScoredPlay:
@@ -116,6 +118,12 @@ async def _announce_global_rank(db, player, transition):
         log(f"[vanilla-scoring] global rank announce failed: {type(exc).__name__}", Ansi.LRED)
 
 
+# Two plays ending at the same moment (a multiplayer match) lock neighbouring rows of the
+# same map and MySQL breaks one of them off, so scores are written one at a time.
+SCORES_WRITE = asyncio.Lock()
+DEADLOCKS = (1205, 1213)  # lock wait timeout, deadlock: MySQL says to run it again
+
+
 async def commit_vanilla_score(score, *, pending_id: int | None = None, replay_intent=None, announce_global_rank=False):
     from app.constants.gamemodes import GameMode
     assert score.player is not None
@@ -127,11 +135,18 @@ async def commit_vanilla_score(score, *, pending_id: int | None = None, replay_i
         not score.passed or replay_intent.online_checksum != str(score.client_checksum).lower()
     ):
         raise ValueError("replay intent checksum/status mismatch")
-    async with _player_mode_lock(int(score.player.id), int(score.mode)):
-        return await _commit_vanilla_score_inner(
-            score, pending_id=pending_id, replay_intent=replay_intent,
-            announce_global_rank=announce_global_rank and pending_id is None,
-        )
+    async with _player_mode_lock(int(score.player.id), int(score.mode)), SCORES_WRITE:
+        for attempts_left in (2, 1, 0):
+            try:
+                return await _commit_vanilla_score_inner(
+                    score, pending_id=pending_id, replay_intent=replay_intent,
+                    announce_global_rank=announce_global_rank and pending_id is None,
+                )
+            except OperationalError as exc:
+                # the whole transaction was rolled back, nothing was saved
+                if exc.args[0] not in DEADLOCKS or not attempts_left:
+                    raise
+                await asyncio.sleep(0.05)
 
 
 async def _commit_vanilla_score_inner(score, *, pending_id: int | None = None, replay_intent=None, announce_global_rank=False):
