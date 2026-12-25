@@ -75,6 +75,7 @@ from app.repositories import users as users_repo
 from app.state import services
 from app.usecases import lazer_chat
 from app.usecases import lazer_multi
+from app.usecases import lazer_sessions
 from app.usecases import lazer_spectate
 from app.usecases import passwords
 from app.usecases.performance import ScoreParams
@@ -891,8 +892,9 @@ async def handle_osu_login_request(
         player = None
 
     if player and player.lazer and osu_version.stream != "tourney":
-        # plays on lazer too: from now on they are shown as playing here
-        player.logout()
+        # plays on lazer too: from now on they are shown as playing here,
+        # and stay in their room in lazer
+        lazer_sessions.step_aside(player)
         player = None
 
     if player and osu_version.stream != "tourney":
@@ -1211,6 +1213,8 @@ async def handle_osu_login_request(
     # add `p` to the global player list,
     # making them officially logged in.
     app.state.sessions.players.append(player)
+    if not player.is_tourney_client:
+        lazer_sessions.after_login(player)
 
     if chat_takeover is not None and irc is not None:
         await irc.attach(*chat_takeover, player, owns=False)

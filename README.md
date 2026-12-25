@@ -69,6 +69,8 @@ changelog.
 - Matches started as private are shown on the website only to staff and those who played in them.
 - Players of lazer can join the same matches (`app/usecases/lazer_multi.py`), except Tag and win conditions
   other than score.
+- Lazer and stable (or the website chat) can be open at once on one account: logging in to one does not end what
+  the player is doing in the other (`app/usecases/lazer_sessions.py`).
 - Tournament client: login next to a normal game, `TOURNAMENT` and `TOURNEY_MANAGER` privileges, scores for
   spectators, and players can be swapped between its windows during a map.
 

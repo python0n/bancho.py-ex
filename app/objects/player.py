@@ -41,6 +41,7 @@ from app.repositories import stats as stats_repo
 from app.repositories import users as users_repo
 from app.state.services import Geolocation
 from app.usecases import lazer_chat
+from app.usecases import lazer_sessions
 from app.usecases import lazer_spectate
 from app.utils import escape_enum
 from app.utils import make_safe_name
@@ -589,6 +590,7 @@ class Player:
         # wipe their messages from any channels.
         app.state.sessions.players.enqueue(app.packets.user_silenced(self.id))
         lazer_chat.on_silence(self.id)
+        lazer_sessions.on_silence(self.id, self.silence_end)
 
         # remove them from multiplayer match (if any).
         if self.match:
@@ -633,7 +635,15 @@ class Player:
             self.enqueue(app.packets.match_join_fail())
             return False
 
-        if self.id in match.banned_ids and self not in app.state.sessions.players.staff:
+        if match.member(self.id) is not None:
+            # already here in the other client
+            self.enqueue(
+                app.packets.match_join_fail()
+                + app.packets.notification("You are already in this room in TSG Lazer."),
+            )
+            return False
+
+        if self.id in match.banned_ids and not self.priv & Privileges.STAFF:
             log(f"{self} tried to join {match}, banned from it.", Ansi.LYELLOW)
             self.enqueue(app.packets.match_join_fail())
             return False
@@ -644,7 +654,7 @@ class Player:
             # match already exists, we're simply joining.
             # NOTE: staff members have override to pw and can
             # simply use any to join a pw protected match.
-            if passwd != match.passwd and self not in app.state.sessions.players.staff:
+            if passwd != match.passwd and not self.priv & Privileges.STAFF:
                 log(f"{self} tried to join {match} w/ incorrect pw.", Ansi.LYELLOW)
                 self.enqueue(app.packets.match_join_fail())
                 return False

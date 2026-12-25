@@ -245,7 +245,14 @@ class Match:
         """The match host, or None (after !mp clearhost or if they went offline)."""
         if self.host_id < 0:
             return None
-        return app.state.sessions.players.get(id=self.host_id)
+        return self.member(self.host_id) or app.state.sessions.players.get(id=self.host_id)
+
+    def member(self, user_id: int) -> Player | None:
+        """Who sits here, for an account with both stable and lazer open."""
+        for slot in self.slots:
+            if slot.player is not None and slot.player.id == user_id:
+                return slot.player
+        return None
 
     @property
     def history_url(self) -> str:

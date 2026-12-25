@@ -16,12 +16,14 @@ import app.packets
 import app.state
 from app.constants.mods import SPEED_CHANGING_MODS
 from app.constants.mods import Mods
+from app.constants.privileges import Privileges
 from app.objects.beatmap import Beatmap
 from app.objects.match import MatchTeams
 from app.objects.match import MatchTeamTypes
 from app.objects.match import MatchWinConditions
 from app.objects.match import SlotStatus
 from app.usecases import lazer_chat
+from app.usecases import lazer_sessions
 
 if TYPE_CHECKING:
     from app.objects.channel import Channel
@@ -112,7 +114,7 @@ def on_frame(match: Match, slot: Slot, frame: dict[str, Any]) -> None:
 
 
 def on_invite(player: Player, target: Player) -> None:
-    if target.lazer and player.match is not None:
+    if (target.lazer or lazer_chat.is_here(target.id)) and player.match is not None:
         lazer_chat.report({
             "room_invite": number(player.match), "user_id": target.id, "by": player.id,
             "password": player.match.passwd,
@@ -158,20 +160,24 @@ def keeps_out(match: Match, team_type: int, condition: int) -> bool:
 # --- what players of lazer do ---------------------------------------------
 
 
-def _player(user_id: int) -> Player:
-    player = lazer_chat._session(user_id)
-    if player is None:
+async def _player(user_id: int) -> Player:
+    """The session of lazer, made now when the player has also stable or the website chat open."""
+    session = lazer_chat._session(user_id)
+    if session is None:
         raise Refused("You are not connected to TSG yet, try again in a moment.")
-    if not player.lazer:
-        raise Refused("You are logged in on stable or in the chat of the website, close it first.")
+    if not session.lazer and session.match is not None and session.match.get_slot(session) is not None:
+        raise Refused("You are in a room on stable, leave it first.")
+    player = await lazer_sessions.get_or_create(user_id)
+    if player is None:
+        raise Refused("Multiplayer is not available while restricted.")
     return player
 
 
 def _inside(user_id: int) -> tuple[Player, Match, Slot]:
-    player = _player(user_id)
-    match = player.match
-    slot = match.get_slot(player) if match is not None else None
-    if match is None or slot is None:
+    player = lazer_sessions.get(user_id)
+    match = player.match if player is not None else None
+    slot = match.get_slot(player) if match is not None and player is not None else None
+    if player is None or match is None or slot is None:
         raise Refused("You are not in this room any more.")
     return player, match, slot
 
@@ -199,7 +205,7 @@ async def _packet(name: str, player: Player, **fields: Any) -> None:
 
 
 async def join(user_id: int, room: int, password: str) -> dict[str, Any]:
-    player = _player(user_id)
+    player = await _player(user_id)
     match = next(
         (m for m in app.state.sessions.matches if m is not None and number(m) == room), None,
     )
@@ -210,7 +216,7 @@ async def join(user_id: int, room: int, password: str) -> dict[str, Any]:
     _may_play(player)
     if player.match is not None:
         player.leave_match()
-    staff = player in app.state.sessions.players.staff
+    staff = bool(player.priv & Privileges.STAFF)
     if player.id in match.banned_ids and not staff:
         raise Refused("You are banned from this room.")
     if password != match.passwd and not staff and player.id not in (match.creator_id, match.host_id):
@@ -220,6 +226,7 @@ async def join(user_id: int, room: int, password: str) -> dict[str, Any]:
     await _packet("MatchJoin", player, match_id=match.id, match_passwd=password)
     if player.match is not match:
         raise Refused("The room could not be joined.")
+    lazer_sessions.keep(player)
     return describe(match)
 
 
@@ -236,7 +243,7 @@ async def create(
     user_id: int, name: str, password: str, map_id: int, md5: str, mode: int, mods: int,
     freemods: bool, teams: bool, size: int,
 ) -> dict[str, Any]:
-    player = _player(user_id)
+    player = await _player(user_id)
     _may_play(player)
     bmap = await _map(map_id, md5, mode)
     if player.match is not None:
@@ -250,6 +257,7 @@ async def create(
     ))
     if player.match is None:
         raise Refused("There are too many rooms right now.")
+    lazer_sessions.keep(player)
     return describe(player.match)
 
 
@@ -317,8 +325,8 @@ def _slot_of(match: Match, user_id: int) -> int:
 async def do(user_id: int, action: str, value: int = 0) -> dict[str, Any] | None:
     """One thing a player does in a room; returns how the room looks after it."""
     if action == "leave":
-        player = lazer_chat._session(user_id)
-        if player is None or not player.lazer or player.match is None:
+        player = lazer_sessions.get(user_id)
+        if player is None or player.match is None:
             return None
         match = player.match
         await _packet("MatchPart", player)
@@ -419,8 +427,8 @@ async def do(user_id: int, action: str, value: int = 0) -> dict[str, Any] | None
 
 async def frame(user_id: int, time: int, score: dict[str, int]) -> None:
     """How the play of somebody in lazer is going, for the leaderboard in stable."""
-    player = lazer_chat._session(user_id)
-    if player is None or not player.lazer or player.match is None:
+    player = lazer_sessions.get(user_id)
+    if player is None or player.match is None:
         return
     await _packet("MatchScoreUpdate", player, play_data=app.packets.write_scoreframe(
         app.packets.ScoreFrame(

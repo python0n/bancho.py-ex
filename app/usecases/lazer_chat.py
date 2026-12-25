@@ -585,7 +585,9 @@ async def send_to_match(user_id: int, text: str, action: bool, uuid: str) -> dic
     """A message in the room of stable where the player is, also a command of the bot."""
     from app.api.domains.cho import SendMessage
 
-    player = _session(user_id)
+    from app.usecases import lazer_sessions
+
+    player = lazer_sessions.get(user_id)
     if player is None or player.match is None:
         raise MessageRefused("You are not in this room any more.")
     return await _write(player, SendMessage, "#multiplayer", await _checked(text, action), uuid)

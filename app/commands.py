@@ -1554,12 +1554,15 @@ MP_MAX_ROOMS_PER_CREATOR = 4
 MP_MAX_REFEREES = 8
 
 
-def _mp_find_player(arg: str) -> Player | None:
+def _mp_find_player(arg: str, match: Match) -> Player | None:
     """An online player by name or by #<user id>, like on bancho. Spaces in a
     name are written as underscores, which the name lookup already accepts."""
     if arg.startswith("#") and arg[1:].isdecimal():
-        return app.state.sessions.players.get(id=int(arg[1:]))
-    return app.state.sessions.players.get(name=arg)
+        target = app.state.sessions.players.get(id=int(arg[1:]))
+    else:
+        target = app.state.sessions.players.get(name=arg)
+    # somebody with both stable and lazer open: the one in the room
+    return target and (match.member(target.id) or target)
 
 
 def _countdown_alerts(duration: int) -> list[int]:
@@ -2024,7 +2027,7 @@ async def mp_host(ctx: Context, match: Match) -> str | None:
     if len(ctx.args) != 1:
         return "Invalid syntax: !mp host <name>"
 
-    target = _mp_find_player(ctx.args[0])
+    target = _mp_find_player(ctx.args[0], match)
     if not target:
         return "Could not find a user by that name."
 
@@ -2057,7 +2060,7 @@ async def mp_invite(ctx: Context, match: Match) -> str | None:
     if len(ctx.args) != 1:
         return "Invalid syntax: !mp invite <name>"
 
-    target = _mp_find_player(ctx.args[0])
+    target = _mp_find_player(ctx.args[0], match)
     if not target:
         return "Could not find a user by that name."
 
@@ -2085,7 +2088,7 @@ async def mp_addref(ctx: Context, match: Match) -> str | None:
 
     added = []
     for arg in ctx.args:
-        target = _mp_find_player(arg)
+        target = _mp_find_player(arg, match)
         if not target:
             return f"Could not find a user called {arg}."
         if target is app.state.sessions.bot or match.is_ref(target):
@@ -2112,7 +2115,7 @@ async def mp_rmref(ctx: Context, match: Match) -> str | None:
 
     removed = []
     for arg in ctx.args:
-        target = _mp_find_player(arg)
+        target = _mp_find_player(arg, match)
         if not target:
             return f"Could not find a user called {arg}."
         if target.id == match.creator_id:
@@ -2338,7 +2341,7 @@ async def mp_force(ctx: Context, match: Match) -> str | None:
     if len(ctx.args) != 1:
         return "Invalid syntax: !mp force <name>"
 
-    target = _mp_find_player(ctx.args[0])
+    target = _mp_find_player(ctx.args[0], match)
     if not target:
         return "Could not find a user by that name."
 
@@ -2401,7 +2404,7 @@ async def mp_ban(ctx: Context, match: Match) -> str | None:
 
     if not (match.tourney_pool and regexes.MAPPOOL_PICK.fullmatch(ctx.args[0])):
         # as on bancho: the player is kicked and cannot join the room again
-        target = _mp_find_player(ctx.args[0])
+        target = _mp_find_player(ctx.args[0], match)
         if not target:
             return "Could not find a user by that name."
         if match.is_ref(target):
@@ -2446,7 +2449,7 @@ async def mp_unban(ctx: Context, match: Match) -> str | None:
         return "Invalid syntax: !mp unban <user> (or <pick> with a mappool loaded)"
 
     if not (match.tourney_pool and regexes.MAPPOOL_PICK.fullmatch(ctx.args[0])):
-        target = _mp_find_player(ctx.args[0])
+        target = _mp_find_player(ctx.args[0], match)
         if not target:
             return "Could not find a user by that name."
         if target.id not in match.banned_ids:
@@ -2545,7 +2548,7 @@ async def mp_kick(ctx: Context, match: Match) -> str | None:
     if len(ctx.args) != 1:
         return "Invalid syntax: !mp kick <name>"
 
-    target = _mp_find_player(ctx.args[0])
+    target = _mp_find_player(ctx.args[0], match)
     if not target:
         return "Could not find a user by that name."
 
@@ -2676,7 +2679,7 @@ async def mp_team(ctx: Context, match: Match) -> str | None:
     if len(ctx.args) != 2 or ctx.args[1] not in ("red", "blue"):
         return "Invalid syntax: !mp team <name> <red/blue>"
 
-    target = _mp_find_player(ctx.args[0])
+    target = _mp_find_player(ctx.args[0], match)
     if not target:
         return "Could not find a user by that name."
 
@@ -2697,7 +2700,7 @@ async def mp_move(ctx: Context, match: Match) -> str | None:
     if len(ctx.args) != 2 or not ctx.args[1].isdecimal():
         return "Invalid syntax: !mp move <name> <slot>"
 
-    target = _mp_find_player(ctx.args[0])
+    target = _mp_find_player(ctx.args[0], match)
     if not target:
         return "Could not find a user by that name."
 

@@ -22,6 +22,7 @@ from app.objects.player import Action
 from app.objects.player import Player
 from app.repositories import ingame_logins as logins_repo
 from app.usecases import lazer_chat
+from app.usecases import lazer_sessions
 from app.usecases import lazer_spectate
 
 ACTIONS = {
@@ -60,25 +61,18 @@ async def announce(message: str) -> int:
     return len(players)
 
 
-def _ignore(data: bytes) -> None:
-    """There is no client that would read it."""
-
-
 async def _log_in(user_id: int) -> Player | None:
     from app.api.ircserver.ircserver import main_session
 
     sessions = app.state.sessions.players
-    player = await sessions.get_sql(id=user_id)
-    if player is None or player.restricted:
+    player = await lazer_sessions.load(user_id)
+    if player is None:
+        lazer_sessions.drop(user_id)
         return None
-    player.lazer = True
-    player.enqueue = _ignore  # type: ignore[method-assign]
-    player.login_time = player.last_recv_time = time.time()
-    await player.stats_from_sql_full()
-    await player.relationships_from_sql()
     current = main_session(user_id)
     if current is not None:  # logged in somewhere else in the meantime
         return current
+    player = lazer_sessions.come_back(user_id) or player
     sessions.append(player)
     if app.metrics.enabled:
         app.metrics.increment("ex_online_players")
@@ -143,6 +137,13 @@ def _note_activity(player: Player, changed: bool) -> None:
     player.update_latest_activity_soon()
 
 
+async def _watch_beside(user_id: int, host_id: int) -> None:
+    """The same for somebody who has also stable or the website chat open."""
+    player = await lazer_sessions.get_or_create(user_id) if host_id else lazer_sessions.get(user_id)
+    if player is not None and host_id != user_id:
+        await lazer_spectate.watch(player, host_id)
+
+
 async def sync(online: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Make the sessions match who plays on lazer; returns the players who are elsewhere."""
     from app.api.ircserver.ircserver import main_session
@@ -154,6 +155,7 @@ async def sync(online: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if player.lazer and player.id not in wanted:
                 player.logout()
                 _left[player.id] = time.monotonic()
+        lazer_sessions.tidy(set(wanted))
         for user_id, entry in wanted.items():
             session = main_session(user_id)
             if session is None:
@@ -161,6 +163,8 @@ async def sync(online: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 if session is not None and session.lazer:
                     await _note_login(user_id, entry["ip"])
             # what the game client shows matters more, the website chat or IRC shows nothing
+            if session is not None and not session.lazer:
+                await _watch_beside(user_id, entry["watching"])
             if session is None or session.is_bot_client or session.client_details is not None:
                 continue
             if session.lazer:

@@ -207,7 +207,9 @@ class IRCClient:
         existing = main_session(player.id)
         if existing and existing.lazer:
             # nothing sent to that session is read by anybody
-            existing.logout()
+            from app.usecases import lazer_sessions
+
+            lazer_sessions.step_aside(existing)
             existing = None
         if existing:
             existing.irc_client = True
@@ -229,6 +231,9 @@ class IRCClient:
         user_data = app.packets.user_presence(player)
         app.state.sessions.players.append(player)
         app.state.sessions.players.enqueue(user_data)
+        from app.usecases import lazer_sessions
+
+        lazer_sessions.after_login(player)
 
         self.owns_player = True
         log(f"IRC login: {player.name}", Ansi.LCYAN)
@@ -912,6 +917,9 @@ class IRCServer:
         new.geoloc = player.geoloc
         app.state.sessions.players.append(new)
         app.state.sessions.players.enqueue(app.packets.user_presence(new))
+        from app.usecases import lazer_sessions
+
+        lazer_sessions.after_login(new)
         await self.attach(clients, channels, new, owns=True)
         log(f"{new} closed the game, chat stays connected", Ansi.LCYAN)
 
