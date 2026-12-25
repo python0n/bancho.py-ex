@@ -337,9 +337,9 @@ def _score_of(player: Any, bmap: Beatmap, row: dict[str, Any], *, cheat: bool) -
     else:
         mode = GameMode.from_params(mode_vn, mods)
     if cheat:
-        if mode not in (GameMode.VANILLA_OSU, GameMode.RELAX_OSU):
+        if mode >= GameMode.AUTOPILOT_OSU:
             raise ApprovalError("no_cheats", "No cheat ranking for these mods.", 422)
-        mode = GameMode.CHEAT_RELAX_OSU if mods & Mods.RELAX else GameMode.CHEAT_OSU
+        mode = GameMode(mode + 12)
 
     score = Score()
     score.bmap = bmap

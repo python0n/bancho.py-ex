@@ -484,7 +484,7 @@ async def api_get_player_scores(
     user_id: int | None = Query(None, alias="id", ge=3, le=2_147_483_647),
     username: str | None = Query(None, alias="name", pattern=regexes.USERNAME.pattern),
     mods_arg: str | None = Query(None, alias="mods"),
-    mode_arg: int = Query(0, alias="mode", ge=0, le=16),
+    mode_arg: int = Query(0, alias="mode", ge=0, le=18),
     limit: int = Query(25, ge=1, le=100),
     include_loved: bool = False,
     include_failed: bool = True,
@@ -500,7 +500,6 @@ async def api_get_player_scores(
             GameMode.AUTOPILOT_TAIKO,
             GameMode.AUTOPILOT_MANIA,
         )
-        or mode_arg in (13, 14, 15)
         or (mode_arg > 11 and not cheats)
     ):
         return ORJSONResponse(
@@ -678,12 +677,12 @@ async def api_get_player_scores(
 @router.get("/get_player_pp_history")
 async def api_get_player_pp_history(
     user_id: int = Query(..., alias="id", ge=3, le=2_147_483_647),
-    mode_arg: int = Query(0, alias="mode", ge=0, le=16),
+    mode_arg: int = Query(0, alias="mode", ge=0, le=18),
     internal: bool = Depends(is_internal_request),
     cheats: bool = Depends(sees_cheats),
 ) -> Response:
     """Return the pp of a player on each day, from the first one to today."""
-    if mode_arg in (7, 9, 10, 11, 13, 14, 15) or (mode_arg > 11 and not cheats):
+    if mode_arg in (7, 9, 10, 11) or (mode_arg > 11 and not cheats):
         return ORJSONResponse(
             {"status": "Invalid gamemode."},
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -705,7 +704,7 @@ async def api_get_player_pp_history(
 async def api_get_player_most_played(
     user_id: int | None = Query(None, alias="id", ge=3, le=2_147_483_647),
     username: str | None = Query(None, alias="name", pattern=regexes.USERNAME.pattern),
-    mode_arg: int = Query(0, alias="mode", ge=0, le=16),
+    mode_arg: int = Query(0, alias="mode", ge=0, le=18),
     limit: int = Query(25, ge=1, le=100),
     internal: bool = Depends(is_internal_request),
     cheats: bool = Depends(sees_cheats),
@@ -720,7 +719,6 @@ async def api_get_player_most_played(
             GameMode.AUTOPILOT_TAIKO,
             GameMode.AUTOPILOT_MANIA,
         )
-        or mode_arg in (13, 14, 15)
         or (mode_arg > 11 and not cheats)
     ):
         return ORJSONResponse(
@@ -820,7 +818,7 @@ async def api_get_map_scores(
     map_id: int | None = Query(None, alias="id", ge=0, le=2_147_483_647),
     map_md5: str | None = Query(None, alias="md5", min_length=32, max_length=32),
     mods_arg: str | None = Query(None, alias="mods"),
-    mode_arg: int = Query(0, alias="mode", ge=0, le=16),
+    mode_arg: int = Query(0, alias="mode", ge=0, le=18),
     limit: int = Query(50, ge=1, le=100),
     cheats: bool = Depends(sees_cheats),
 ) -> Response:
@@ -833,7 +831,6 @@ async def api_get_map_scores(
             GameMode.AUTOPILOT_TAIKO,
             GameMode.AUTOPILOT_MANIA,
         )
-        or mode_arg in (13, 14, 15)
         or (mode_arg > 11 and not cheats)
     ):
         return ORJSONResponse(
@@ -1148,7 +1145,7 @@ async def api_get_match(
 @router.get("/get_leaderboard")
 async def api_get_global_leaderboard(
     sort: Literal["tscore", "rscore", "pp", "acc", "plays", "playtime"] = "pp",
-    mode_arg: int = Query(0, alias="mode", ge=0, le=16),
+    mode_arg: int = Query(0, alias="mode", ge=0, le=18),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0, le=2_147_483_647),
     country: str | None = Query(None, min_length=2, max_length=2),
@@ -1162,7 +1159,6 @@ async def api_get_global_leaderboard(
             GameMode.AUTOPILOT_TAIKO,
             GameMode.AUTOPILOT_MANIA,
         )
-        or mode_arg in (13, 14, 15)
         or (mode_arg > 11 and not cheats)
     ):
         return ORJSONResponse(

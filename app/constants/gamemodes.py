@@ -25,7 +25,15 @@ GAMEMODE_REPR_LIST = (
 
 # played in the TSG lazer client with its cheat mods, never in stable.
 # not a part of the list above: commands and tools know nothing about them
-CHEAT_REPR = {12: "ch!std", 16: "chrx!std"}
+CHEAT_REPR = {
+    12: "ch!std",
+    13: "ch!taiko",
+    14: "ch!catch",
+    15: "ch!mania",
+    16: "chrx!std",
+    17: "chrx!taiko",
+    18: "chrx!catch",
+}
 
 
 @unique
@@ -47,7 +55,13 @@ class GameMode(IntEnum):
     AUTOPILOT_MANIA = 11  # unused
 
     CHEAT_OSU = 12
-    CHEAT_RELAX_OSU = 16  # with the relax mod, pp like in rx!std
+    CHEAT_TAIKO = 13
+    CHEAT_CATCH = 14
+    CHEAT_MANIA = 15
+    # with the relax mod, pp like in rx!std and so on
+    CHEAT_RELAX_OSU = 16
+    CHEAT_RELAX_TAIKO = 17
+    CHEAT_RELAX_CATCH = 18
 
     @classmethod
     def from_params(cls, mode_vn: int, mods: Mods) -> GameMode:

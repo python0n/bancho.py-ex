@@ -145,7 +145,7 @@ MAP_COLUMNS = (
 # mods that do not split a "with these mods" leaderboard:
 # TD, SD, RX, NC (always together with DT), AP, PF, V2
 IGNORED_MODS = 4 | 32 | 128 | 512 | 8192 | 16384 | 1 << 29
-MODES = (0, 1, 2, 3, 4, 5, 6, 8, 12, 16)
+MODES = (0, 1, 2, 3, 4, 5, 6, 8, 12, 13, 14, 15, 16, 17, 18)
 
 
 def _metric(mode: int) -> str:
