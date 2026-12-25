@@ -37,7 +37,8 @@ HISTORY_TTL = 60 * 24 * 3600
 # open only from the multiplayer screen of stable
 HIDDEN_CHANNELS = {"#lobby", "#highlight", "#userlog"}
 
-_ACTION = re.compile(r"^\x01ACTION (.*)\x01$", re.DOTALL)
+# the announcements of the server come without the closing \x01, stable shows them anyway
+_ACTION = re.compile(r"^\x01ACTION (.*?)\x01?$", re.DOTALL)
 _NOW_PLAYING = re.compile(
     rf"^is (?P<verb>\w+(?: to)?) \[https://osu\.{re.escape(app.settings.DOMAIN)}/b/(?P<id>\d+) (?P<title>.+)\]"
     r"(?: <(?P<ruleset>osu!\w*)>)?(?P<mods>(?: [+-]\w+)*)$",
