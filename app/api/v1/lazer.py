@@ -42,6 +42,7 @@ from app.objects.beatmap import BeatmapSet
 from app.objects.beatmap import ensure_osu_file_is_available
 from app.objects.score import Score
 from app.repositories import users as users_repo
+from app.usecases import lazer_bss
 from app.usecases import lazer_presence
 from app.usecases import map_status
 from app.usecases import passwords
@@ -913,6 +914,51 @@ async def lazer_bss_maps(args: BssMapsRequest) -> dict[str, object]:
         params,
     )
     return {"maps": [dict(row) for row in rows]}
+
+
+class BssPrepareRequest(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+    set_id: int | None = Field(None, ge=1, le=2_147_483_647)
+    keep: list[int] = Field(default_factory=list, max_length=256)
+    create: int = Field(0, ge=0, le=256)
+
+
+async def _uploader(user_id: int) -> Any:
+    player = await app.state.sessions.players.from_cache_or_sql(id=user_id)
+    if player is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    return player
+
+
+@router.post("/bss_prepare")
+async def lazer_bss_prepare(args: BssPrepareRequest) -> dict[str, object]:
+    """Ids for a map which is about to be uploaded from the editor."""
+    try:
+        return await lazer_bss.reserve(
+            await _uploader(args.user_id), args.set_id, args.keep, args.create,
+        )
+    except lazer_bss.UploadRefused as e:
+        return {"refused": str(e)}
+
+
+@router.post("/bss_upload")
+async def lazer_bss_upload(request: Request) -> dict[str, object]:
+    """The files of a map: the fields are in `info`, a package in `archive` or changed files
+    in `file0`, `file1`... with their names in `info`."""
+    async with request.form(max_files=lazer_bss.bss.BSS_MAX_FILES + 1) as form:
+        info = json.loads(str(form["info"]))
+        archive = await form["archive"].read() if "archive" in form else None
+        changed = [
+            (str(name), await form[f"file{i}"].read()) for i, name in enumerate(info["changed"])
+        ]
+    try:
+        await lazer_bss.upload(
+            await _uploader(int(info["user_id"])), int(info["set_id"]),
+            archive, changed, [str(name) for name in info["deleted"]],
+        )
+    except lazer_bss.UploadRefused as e:
+        return {"refused": str(e)}
+    return {}
 
 
 class FavouritesRequest(BaseModel):

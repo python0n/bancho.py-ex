@@ -183,6 +183,16 @@ create table bss_sets
 create index bss_sets_owner_id_index
 	on bss_sets (owner_id);
 
+create table bss_map_ids
+(
+	map_id int not null
+		primary key,
+	set_id int not null,
+	created_at datetime default CURRENT_TIMESTAMP not null
+);
+create index idx_bss_map_ids_set
+	on bss_map_ids (set_id);
+
 create table map_requests
 (
 	id int auto_increment

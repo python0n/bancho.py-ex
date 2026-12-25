@@ -616,3 +616,13 @@ CREATE TABLE IF NOT EXISTS lazer_error_users (
 # v5.30.1
 # long maps with high multipliers go over 2,147,483,647
 ALTER TABLE scores MODIFY score BIGINT NOT NULL;
+
+# v5.33.0
+# ids given to difficulties before their files arrive (uploads from the editor of lazer)
+CREATE TABLE IF NOT EXISTS bss_map_ids (
+    map_id INT NOT NULL,
+    set_id INT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (map_id),
+    KEY idx_bss_map_ids_set (set_id)
+) ENGINE=InnoDB;

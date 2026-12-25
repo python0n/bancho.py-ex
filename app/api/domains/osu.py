@@ -76,9 +76,6 @@ from app.repositories import comments as comments_repo
 from app.repositories import favourites as favourites_repo
 from app.repositories import mail as mail_repo
 from app.repositories import maps as maps_repo
-from app.repositories.maps import MapsTable
-from sqlalchemy import func as sa_func
-from sqlalchemy import select as sa_select
 from app.repositories import ratings as ratings_repo
 from app.repositories import scores as scores_repo
 from app.repositories import stats as stats_repo
@@ -588,12 +585,39 @@ async def _bss_get_next_beatmap_ids(count: int) -> list[int]:
     The ids are only taken once a row is inserted: callers that insert must
     hold _bss_map_id_lock around this call and the insert.
     """
-    stmt = sa_select(sa_func.max(MapsTable.id)).where(
-        MapsTable.id >= BSS_ID_OFFSET,
+    result = await app.state.services.database.fetch_val(
+        "SELECT GREATEST("
+        "COALESCE((SELECT MAX(id) FROM maps WHERE id >= :offset), 0), "
+        "COALESCE((SELECT MAX(map_id) FROM bss_map_ids), 0))",
+        {"offset": BSS_ID_OFFSET},
     )
-    result = await app.state.services.database.fetch_val(stmt)
-    start_id = BSS_ID_OFFSET if result is None else result + 1
+    start_id = int(result) + 1 if result else BSS_ID_OFFSET
     return list(range(start_id, start_id + count))
+
+
+async def bss_reserve_map_ids(set_id: int, count: int) -> list[int]:
+    """Ids for difficulties of `set_id` which come later: lazer writes them into the files."""
+    async with _bss_map_id_lock:
+        ids = await _bss_get_next_beatmap_ids(count)
+        await app.state.services.database.execute_many(
+            "INSERT INTO bss_map_ids (map_id, set_id) VALUES (:map_id, :set_id)",
+            [{"map_id": map_id, "set_id": set_id} for map_id in ids],
+        )
+    return ids
+
+
+async def bss_over_limit(player: Player) -> bool:
+    """Whether `player` has as many sets as one player may have."""
+    if player.priv & Privileges.STAFF:
+        return False
+    # only sets that hold at least one map count: a submission that
+    # was started and never uploaded must not use up the limit
+    owned_sets = await app.state.services.database.fetch_val(
+        "SELECT COUNT(*) FROM bss_sets b WHERE b.owner_id = :owner_id "
+        "AND EXISTS (SELECT 1 FROM maps m WHERE m.set_id = b.set_id)",
+        {"owner_id": player.id},
+    )
+    return (owned_sets or 0) >= BSS_MAX_SETS_PER_PLAYER
 
 
 async def _bss_set_access_error(player: Player, set_id: int) -> str | None:
@@ -1034,8 +1058,13 @@ async def _bss_process_osu_files(
     osu_files: list[tuple[str, bytes]],
     set_id: int,
     player: Player,
+    ids: dict[str, int] | None = None,
 ) -> None:
-    """Process .osu files: parse metadata and insert/update database records."""
+    """Process .osu files: parse metadata and insert/update database records.
+
+    `ids` are the ids already written into the files, by filename (lazer);
+    without them a map is recognised by its difficulty name.
+    """
 
     # Ensure mapsets entry exists (required for BeatmapSet.from_bsid)
     try:
@@ -1066,7 +1095,9 @@ async def _bss_process_osu_files(
                 Ansi.LYELLOW,
             )
             continue
-        if not existing:
+        if ids is not None:
+            existing = await maps_repo.fetch_one(id=ids[filename])
+        elif not existing:
             # md5 changed (map updated) — find by set_id + version
             existing_by_version = await app.state.services.database.fetch_one(
                 "SELECT * FROM maps WHERE set_id = :set_id AND version = :version LIMIT 1",
@@ -1098,7 +1129,8 @@ async def _bss_process_osu_files(
                 artist=meta["artist"] or existing["artist"],
                 title=meta["title"] or existing["title"],
                 version=meta["version"] or existing["version"],
-                creator=player.name,
+                # from lazer it can be a map of somebody else, uploaded with a permission
+                creator=(meta["creator"] or player.name) if ids else player.name,
                 last_update=datetime.now(tz=timezone.utc),
                 frozen=True,
                 mode=meta["mode"],
@@ -1108,6 +1140,7 @@ async def _bss_process_osu_files(
                 od=meta["od"],
                 hp=meta["hp"],
                 total_length=meta["total_length"],
+                **({"filename": SystemPath(filename).name[:256]} if ids else {}),
             )
             osu_file_path = BEATMAPS_PATH / f"{existing['id']}.osu"
             osu_file_path.write_bytes(file_data)
@@ -1123,8 +1156,7 @@ async def _bss_process_osu_files(
 
         created = True
         async with _bss_map_id_lock:
-            assigned_ids = await _bss_get_next_beatmap_ids(1)
-            beatmap_id = assigned_ids[0]
+            beatmap_id = ids[filename] if ids else (await _bss_get_next_beatmap_ids(1))[0]
 
             osu_filename = (
                 f"{meta['artist'] or 'Unknown'} - {meta['title'] or 'Unknown'} "
@@ -1216,21 +1248,9 @@ async def bmsubmitGetID(
 
     if set_id <= 0:
         # New submission
-        if not player.priv & Privileges.STAFF:
-            # only sets that hold at least one map count: a submission that
-            # was started and never uploaded must not use up the limit
-            owned_sets = await app.state.services.database.fetch_val(
-                "SELECT COUNT(*) FROM bss_sets b WHERE b.owner_id = :owner_id "
-                "AND EXISTS (SELECT 1 FROM maps m WHERE m.set_id = b.set_id)",
-                {"owner_id": player.id},
-            )
-            if (owned_sets or 0) >= BSS_MAX_SETS_PER_PLAYER:
-                log(
-                    f"[BSS] {player} already owns {owned_sets} sets, "
-                    "new submission denied",
-                    Ansi.LYELLOW,
-                )
-                return Response(content="1")
+        if await bss_over_limit(player):
+            log(f"[BSS] {player} is at the limit of sets, new submission denied", Ansi.LYELLOW)
+            return Response(content="1")
 
         new_set_id = await _bss_reserve_set(player.id)
         new_bmap_ids = await _bss_get_next_beatmap_ids(num_diffs)
