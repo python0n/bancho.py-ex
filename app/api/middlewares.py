@@ -32,7 +32,9 @@ class MetricsMiddleware(BaseHTTPMiddleware):
         url = f"{host}{request.url.path}"
 
         # the lazer gateway asks every 5 seconds, that would be most of the log
-        if response.status_code != 200 or request.url.path not in ("/v1/lazer/online", "/v1/lazer/chat_events"):
+        if response.status_code != 200 or request.url.path not in (
+            "/v1/lazer/online", "/v1/lazer/chat_events", "/v1/lazer/spectated_play",
+        ):
             log(
                 f"[{request.method}] {response.status_code} {url}{Ansi.RESET!r} | {Ansi.LBLUE!r}Request took: {magnitude_fmt_time(time_elapsed)}",
                 col,

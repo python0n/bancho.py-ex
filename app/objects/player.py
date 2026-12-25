@@ -41,6 +41,7 @@ from app.repositories import stats as stats_repo
 from app.repositories import users as users_repo
 from app.state.services import Geolocation
 from app.usecases import lazer_chat
+from app.usecases import lazer_spectate
 from app.utils import escape_enum
 from app.utils import make_safe_name
 from app.utils import pymysql_encode
@@ -910,6 +911,7 @@ class Player:
         if player not in self.spectators:
             self.spectators.append(player)
         player.spectating = self
+        lazer_spectate.on_watchers(self)
 
         log(f"{player} is now spectating {self}.")
 
@@ -941,6 +943,7 @@ class Player:
                 spectator.enqueue(fellow + channel_info)
 
         self.enqueue(app.packets.spectator_left(player.id))
+        lazer_spectate.on_watchers(self)
         log(f"{player} is no longer spectating {self}.")
 
     async def add_friend(self, player: Player) -> None:

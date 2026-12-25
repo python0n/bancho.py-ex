@@ -45,6 +45,7 @@ from app.repositories import users as users_repo
 from app.usecases import lazer_bss
 from app.usecases import lazer_chat
 from app.usecases import lazer_presence
+from app.usecases import lazer_spectate
 from app.usecases import map_status
 from app.usecases import passwords
 from app.usecases import pp_history
@@ -585,6 +586,10 @@ class OnlinePlayer(BaseModel):
     map_id: int = Field(0, ge=0, le=2_147_483_647)
     mode: int = Field(0, ge=0, le=3)
     ip: str = Field("", max_length=45)
+    # id of the player of stable they watch
+    watching: int = Field(0, ge=0, le=2_147_483_647)
+    # of the play, as far as stable knows them
+    mods: int = Field(0, ge=0, le=2_147_483_647)
 
 
 class OnlineRequest(BaseModel):
@@ -593,7 +598,35 @@ class OnlineRequest(BaseModel):
 
 @router.post("/online")
 async def lazer_online(args: OnlineRequest) -> dict[str, object]:
-    return {"online": await lazer_presence.sync([player.model_dump() for player in args.online])}
+    online = await lazer_presence.sync([player.model_dump() for player in args.online])
+    return {
+        "online": online,
+        "stable_watchers": {
+            player.id: lazer_spectate.watchers_of(player)
+            for player in app.state.sessions.players if player.lazer and player.spectators
+        },
+    }
+
+
+class SpectatedPlay(BaseModel):
+    host: int = Field(ge=1, le=2_147_483_647)
+    action: Literal["start", "play", "passed", "failed", "quit"]
+    map_id: int = Field(0, ge=0, le=2_147_483_647)
+    map_md5: str = Field("", max_length=32)
+    mode: int = Field(0, ge=0, le=3)
+    mods: int = Field(0, ge=0, le=2_147_483_647)
+    unsupported: str = Field("", max_length=200)
+    frames: list[tuple[int, float, float, int]] = Field(default_factory=list, max_length=2000)
+    score: dict[str, int] = Field(default_factory=dict)
+
+
+@router.post("/spectated_play")
+async def lazer_spectated_play(args: SpectatedPlay) -> dict[str, object]:
+    """Frames of a lazer player for those who watch from stable."""
+    host = app.state.sessions.players.get(id=args.host)
+    if host is not None and host.lazer:
+        lazer_spectate.pass_on(host, args.model_dump())
+    return {}
 
 
 # --- chat -----------------------------------------------------------------

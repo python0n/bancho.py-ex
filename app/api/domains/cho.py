@@ -74,6 +74,7 @@ from app.repositories import mail as mail_repo
 from app.repositories import users as users_repo
 from app.state import services
 from app.usecases import lazer_chat
+from app.usecases import lazer_spectate
 from app.usecases import passwords
 from app.usecases.performance import ScoreParams
 
@@ -1252,12 +1253,6 @@ class StartSpectating(BasePacket):
             )
             return
 
-        if new_host.lazer:
-            player.enqueue(
-                app.packets.notification(f"{new_host.name} is playing on lazer and can't be spectated from here."),
-            )
-            return
-
         current_host = player.spectating
         if current_host:
             if current_host == new_host:
@@ -1274,6 +1269,7 @@ class StartSpectating(BasePacket):
                         if spec is not player:
                             spec.enqueue(player_joined)
 
+                lazer_spectate.on_watchers(new_host)
                 return
 
             current_host.remove_spectator(player)
@@ -1318,6 +1314,7 @@ class SpectateFrames(BasePacket):
         # to all spectators.
         for spectator in player.spectators:
             spectator.enqueue(data)
+        lazer_spectate.on_frames(player, self.frame_bundle)
 
 
 @register(ClientPackets.CANT_SPECTATE)

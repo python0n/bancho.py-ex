@@ -22,6 +22,7 @@ from app.objects.player import Action
 from app.objects.player import Player
 from app.repositories import ingame_logins as logins_repo
 from app.usecases import lazer_chat
+from app.usecases import lazer_spectate
 
 ACTIONS = {
     "idle": Action.Idle,
@@ -107,17 +108,22 @@ async def _map_md5(map_id: int) -> str:
     ) or ""
 
 
-async def _set_status(player: Player, action: Action, text: str, map_id: int, mode: int) -> bool:
+async def _set_status(
+    player: Player, action: Action, text: str, map_id: int, mode: int, mods: int,
+) -> bool:
     """Returns whether anything changed."""
     status = player.status
     game_mode = GameMode(mode)
-    if (status.action, status.info_text, status.map_id, status.mode) == (action, text, map_id, game_mode):
+    if (
+        (status.action, status.info_text, status.map_id, status.mode, status.mods)
+        == (action, text, map_id, game_mode, mods)
+    ):
         return False
     md5 = status.map_md5 if status.map_id == map_id else await _map_md5(map_id)
     if game_mode not in player.stats:
         return False
     status.action, status.info_text, status.map_id = action, text, map_id
-    status.mode, status.map_md5, status.mods = game_mode, md5, Mods.NOMOD
+    status.mode, status.map_md5, status.mods = game_mode, md5, Mods(mods)
     app.state.sessions.players.enqueue(app.packets.user_stats(player))
     return True
 
@@ -159,11 +165,14 @@ async def sync(online: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 continue
             if session.lazer:
                 session.last_recv_time = time.time()
+                await lazer_spectate.watch(session, entry["watching"])
             changed = await _set_status(
                 session, ACTIONS[entry["action"]], entry["text"], entry["map_id"], entry["mode"],
+                entry["mods"],
             )
             _note_activity(session, changed)
         await lazer_chat.sync(set(wanted))
+        lazer_spectate.forget(set(wanted))
     return [
         {
             "id": player.id,

@@ -102,6 +102,14 @@ def _next_id() -> int:
 # --- what happens in the chat ---------------------------------------------
 
 
+def report(event: dict[str, Any]) -> None:
+    """Anything the gateway should know at once."""
+    global _last_event
+    _last_event += 1
+    _events.append((_last_event, event))
+    _new_event.set()
+
+
 def _message(message_id: int, sender: Player, text: str) -> dict[str, Any]:
     action = _ACTION.match(text)
     return {
@@ -117,15 +125,12 @@ def _message(message_id: int, sender: Player, text: str) -> dict[str, Any]:
 
 def _report(message: dict[str, Any], channels: dict[int, int]) -> None:
     """`channels`: who gets the message and in which channel."""
-    global _last_event
     current = _sending.get()
     if current is not None and current.message is None and message["sender"]["id"] == current.user_id:
         message["uuid"] = current.uuid
         current.message = message
     if channels:
-        _last_event += 1
-        _events.append((_last_event, {"message": message, "channels": channels}))
-        _new_event.set()
+        report({"message": message, "channels": channels})
 
 
 def on_channel_message(
@@ -161,10 +166,7 @@ def on_private_message(target: Player, sender: Player, text: str) -> None:
 
 def on_silence(user_id: int) -> None:
     """Messages of a silenced player disappear, also in stable."""
-    global _last_event
-    _last_event += 1
-    _events.append((_last_event, {"silenced": user_id}))
-    _new_event.set()
+    report({"silenced": user_id})
 
 
 def _blocks(user_id: int, other_id: int) -> bool:
