@@ -2768,6 +2768,17 @@ async def mp_set(ctx: Context, match: Match) -> str | None:
                 if slot.status == SlotStatus.open:
                     slot.status = SlotStatus.locked
 
+    # those already in the room need a team too; teams chosen before are kept
+    has_teams = match.team_type in (
+        MatchTeamTypes.team_vs,
+        MatchTeamTypes.tag_team_vs,
+    )
+    for slot in match.slots:
+        if slot.player is None or not has_teams:
+            slot.team = MatchTeams.neutral
+        elif slot.team == MatchTeams.neutral:
+            slot.team = MatchTeams.red
+
     match.enqueue_state()
     return "Match settings updated."
 
