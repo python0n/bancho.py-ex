@@ -726,3 +726,12 @@ CREATE TABLE IF NOT EXISTS training_playcounts (
     plays INT NOT NULL,
     PRIMARY KEY (user_id, month)
 ) ENGINE=InnoDB;
+
+# v5.37.0
+# exercises of the training center ticked by players
+CREATE TABLE IF NOT EXISTS training_ticks (
+    user_id INT NOT NULL,
+    day DATE NOT NULL,
+    task VARCHAR(16) CHARACTER SET ascii NOT NULL,
+    PRIMARY KEY (user_id, day, task)
+) ENGINE=InnoDB;

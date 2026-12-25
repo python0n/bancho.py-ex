@@ -16,6 +16,7 @@ import html
 import json
 import secrets
 import time
+from datetime import UTC
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -52,6 +53,7 @@ from app.usecases import map_status
 from app.usecases import passwords
 from app.usecases import pp_history
 from app.usecases import training
+from app.usecases import training_plan
 from app.usecases.lazer_marks import lazer_mark
 from app.usecases.notifications import notify
 from app.usecases.replay_approval import REPLAYS_PATH
@@ -1220,6 +1222,29 @@ async def lazer_training_playcounts(args: TrainingPlaycountsRequest) -> dict[str
     if not training.valid_playcounts(args.plays):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY)
     await training.save_playcounts(args.user_id, args.plays)
+    return {}
+
+
+class TrainingPlanRequest(BaseModel):
+    user_id: int = Field(ge=3, le=2_147_483_647)
+    harder: int = Field(0, ge=-10, le=10)
+    seed: int = Field(0, ge=0, le=1_000_000)
+
+
+class TrainingTickRequest(BaseModel):
+    user_id: int = Field(ge=3, le=2_147_483_647)
+    task: Literal["reach", "small", "stay", "streams"]
+    done: bool
+
+
+@router.post("/training_plan")
+async def lazer_training_plan(args: TrainingPlanRequest) -> dict[str, object]:
+    return await training_plan.plan(args.user_id, harder=args.harder, seed=args.seed, now=datetime.now(UTC))
+
+
+@router.post("/training_tick")
+async def lazer_training_tick(args: TrainingTickRequest) -> dict[str, object]:
+    await training_plan.tick(args.user_id, args.task, done=args.done, now=datetime.now(UTC))
     return {}
 
 
