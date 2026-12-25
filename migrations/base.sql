@@ -676,3 +676,19 @@ CREATE TABLE IF NOT EXISTS lazer_error_users (
     CONSTRAINT fk_lazer_error_users_error
         FOREIGN KEY (error_id) REFERENCES lazer_errors (id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
+
+CREATE TABLE training_imports (
+    user_id INT NOT NULL,
+    replay CHAR(32) CHARACTER SET ascii NOT NULL,
+    played_at DATETIME NOT NULL,
+    data TEXT NULL,
+    PRIMARY KEY (user_id, replay)
+) ENGINE=InnoDB;
+
+CREATE TABLE training_profiles (
+    user_id INT NOT NULL,
+    asked_at DATETIME(3) NOT NULL,
+    made_at DATETIME(3) NULL,
+    data MEDIUMTEXT NULL,
+    PRIMARY KEY (user_id)
+) ENGINE=InnoDB;

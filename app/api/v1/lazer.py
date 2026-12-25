@@ -51,6 +51,7 @@ from app.usecases import lazer_spectate
 from app.usecases import map_status
 from app.usecases import passwords
 from app.usecases import pp_history
+from app.usecases import training
 from app.usecases.lazer_marks import lazer_mark
 from app.usecases.notifications import notify
 from app.usecases.replay_approval import REPLAYS_PATH
@@ -1160,6 +1161,66 @@ async def lazer_screenshot(args: ScreenshotRequest) -> dict[str, object]:
         pass
     await asyncio.to_thread(path.write_bytes, image)
     return {"url": f"https://osu.{app.settings.DOMAIN}/ss/{path.name}"}
+
+
+# --- training center -------------------------------------------------------
+
+
+class TrainingPlay(BaseModel):
+    replay: str = Field(pattern=r"^[0-9a-f]{32}$")
+    map_md5: str = Field(pattern=r"^[0-9a-f]{32}$")
+    played_at: int
+    score: int
+    max_combo: int
+    misses: int
+    data: str | None = Field(None, max_length=2000)
+
+
+class TrainingImportRequest(BaseModel):
+    user_id: int = Field(ge=3, le=2_147_483_647)
+    plays: list[TrainingPlay] = Field(max_length=200)
+
+
+class TrainingProfileRequest(BaseModel):
+    user_id: int = Field(ge=3, le=2_147_483_647)
+    ask: bool = False
+
+
+@router.post("/training_known")
+async def lazer_training_known(args: TrainingProfileRequest) -> dict[str, object]:
+    return {"replays": await training.known(args.user_id)}
+
+
+@router.post("/training_import")
+async def lazer_training_import(args: TrainingImportRequest) -> dict[str, int]:
+    plays: list[training.ImportedPlay] = [
+        {
+            "replay": play.replay,
+            "map_md5": play.map_md5,
+            "played_at": play.played_at,
+            "score": play.score,
+            "max_combo": play.max_combo,
+            "misses": play.misses,
+            "data": play.data,
+        }
+        for play in args.plays
+    ]
+    if not all(map(training.valid_play, plays)):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY)
+    return await training.save(args.user_id, plays)
+
+
+@router.post("/training_clear")
+async def lazer_training_clear(args: TrainingProfileRequest) -> dict[str, object]:
+    await training.clear(args.user_id)
+    return {}
+
+
+@router.post("/training_profile")
+async def lazer_training_profile(args: TrainingProfileRequest) -> dict[str, object]:
+    if args.ask:
+        await training.ask(args.user_id)
+    return await training.profile(args.user_id)
 
 
 # --- maps -----------------------------------------------------------------

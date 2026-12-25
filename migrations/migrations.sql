@@ -701,3 +701,21 @@ CREATE TABLE IF NOT EXISTS mp_match_chat (
 
 ALTER TABLE mp_matches ADD COLUMN lazer TINYINT(1) NOT NULL DEFAULT 0;
 ALTER TABLE mp_match_scores ADD COLUMN score_id BIGINT UNSIGNED NULL;
+
+# v5.36.0
+# plays from the disks of players for the training center, and what the website says about them
+CREATE TABLE IF NOT EXISTS training_imports (
+    user_id INT NOT NULL,
+    replay CHAR(32) CHARACTER SET ascii NOT NULL,
+    played_at DATETIME NOT NULL,
+    data TEXT NULL,
+    PRIMARY KEY (user_id, replay)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS training_profiles (
+    user_id INT NOT NULL,
+    asked_at DATETIME(3) NOT NULL,
+    made_at DATETIME(3) NULL,
+    data MEDIUMTEXT NULL,
+    PRIMARY KEY (user_id)
+) ENGINE=InnoDB;
