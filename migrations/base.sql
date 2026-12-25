@@ -692,3 +692,10 @@ CREATE TABLE training_profiles (
     data MEDIUMTEXT NULL,
     PRIMARY KEY (user_id)
 ) ENGINE=InnoDB;
+
+CREATE TABLE training_playcounts (
+    user_id INT NOT NULL,
+    month CHAR(7) CHARACTER SET ascii NOT NULL,
+    plays INT NOT NULL,
+    PRIMARY KEY (user_id, month)
+) ENGINE=InnoDB;

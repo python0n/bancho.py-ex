@@ -1181,6 +1181,11 @@ class TrainingImportRequest(BaseModel):
     plays: list[TrainingPlay] = Field(max_length=200)
 
 
+class TrainingPlaycountsRequest(BaseModel):
+    user_id: int = Field(ge=3, le=2_147_483_647)
+    plays: dict[str, int] = Field(max_length=400)
+
+
 class TrainingProfileRequest(BaseModel):
     user_id: int = Field(ge=3, le=2_147_483_647)
     ask: bool = False
@@ -1208,6 +1213,14 @@ async def lazer_training_import(args: TrainingImportRequest) -> dict[str, int]:
     if not all(map(training.valid_play, plays)):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY)
     return await training.save(args.user_id, plays)
+
+
+@router.post("/training_playcounts")
+async def lazer_training_playcounts(args: TrainingPlaycountsRequest) -> dict[str, object]:
+    if not training.valid_playcounts(args.plays):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY)
+    await training.save_playcounts(args.user_id, args.plays)
+    return {}
 
 
 @router.post("/training_clear")

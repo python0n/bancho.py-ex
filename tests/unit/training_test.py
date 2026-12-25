@@ -4,6 +4,7 @@ import time
 
 from app.usecases.training import valid_measure
 from app.usecases.training import valid_play
+from app.usecases.training import valid_playcounts
 
 GROUP = "10 1 9 -0.500 2.250 0.125 3 900 2"
 
@@ -45,3 +46,10 @@ def test_dates() -> None:
 
     assert play(time.time())
     assert not play(0) and not play(time.time() + 10 * 86400)
+
+
+def test_playcounts() -> None:
+    assert valid_playcounts({})
+    assert valid_playcounts({"2024-02": 300, time.strftime("%Y-%m"): 0})
+    for wrong in ({"2024-13": 1}, {"2024-2": 1}, {"2001-01": 1}, {"2099-01": 1}, {"2024-02": -1}, {"2024-02": 10**6}):
+        assert not valid_playcounts(wrong), wrong

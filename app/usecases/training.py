@@ -114,6 +114,31 @@ async def save(user_id: int, plays: Sequence[ImportedPlay]) -> dict[str, int]:
     return {"saved": sum(v["data"] is not None for v in values), "on_server": on_server}
 
 
+def valid_playcounts(plays: dict[str, int]) -> bool:
+    """Months as 2026-12, from the first month of osu! to the current one."""
+    this_month = time.strftime("%Y-%m", time.gmtime(time.time() + 86400))
+    return all(
+        re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", month) and "2007-09" <= month <= this_month and 0 <= n <= 200_000
+        for month, n in plays.items()
+    )
+
+
+async def save_playcounts(user_id: int, plays: dict[str, int]) -> None:
+    """The playcount on the official server, typed in by the player; replaces the previous one."""
+    database = app.state.services.database
+    async with database.transaction():
+        await database.execute(
+            "DELETE FROM training_playcounts WHERE user_id = :user_id",
+            {"user_id": user_id},
+        )
+        if plays:
+            await database.execute_many(
+                "INSERT INTO training_playcounts (user_id, month, plays) VALUES (:user_id, :month, :plays)",
+                [{"user_id": user_id, "month": month, "plays": n} for month, n in plays.items()],
+            )
+    await ask(user_id)
+
+
 async def clear(user_id: int) -> None:
     await app.state.services.database.execute(
         "DELETE FROM training_imports WHERE user_id = :user_id",
@@ -143,9 +168,14 @@ async def profile(user_id: int) -> dict[str, object]:
         "SELECT COUNT(data) FROM training_imports WHERE user_id = :user_id",
         {"user_id": user_id},
     )
+    months = await database.fetch_all(
+        "SELECT month, plays FROM training_playcounts WHERE user_id = :user_id ORDER BY month",
+        {"user_id": user_id},
+    )
     data = row["data"] if row is not None else None
     return {
         "ready": bool(row is not None and row["ready"]),
         "imported": imported,
+        "playcounts": {row["month"]: row["plays"] for row in months},
         "profile": json.loads(data) if data else None,
     }
