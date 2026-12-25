@@ -8,6 +8,7 @@ import app.packets
 import app.settings
 import app.state
 from app.constants.privileges import Privileges
+from app.usecases import lazer_chat
 
 if TYPE_CHECKING:
     from app.objects.player import Player
@@ -17,14 +18,19 @@ CHANNEL_HISTORY_SIZE = 100
 CHANNEL_HISTORY_TTL = 7 * 24 * 3600
 
 
-async def save_channel_message(channel: str, sender: str, sender_id: int, msg: str) -> None:
+async def save_channel_message(
+    channel: str, sender: str, sender_id: int, msg: str, message_id: int,
+) -> None:
     """Last messages of a public channel in Redis (chat:history:<channel>)."""
     import json as _json
     import time as _time
 
     key = f"chat:history:{channel}"
     entry = _json.dumps(
-        {"time": int(_time.time()), "from": sender, "from_id": sender_id, "msg": msg},
+        {
+            "time": int(_time.time()), "from": sender, "from_id": sender_id, "msg": msg,
+            "id": message_id,  # for lazer
+        },
         ensure_ascii=False,
     )
     redis = app.state.services.redis
@@ -92,7 +98,9 @@ class Channel:
         write_priv: Privileges = Privileges.UNRESTRICTED,
         auto_join: bool = True,
         instance: bool = False,
+        id: int = 0,
     ) -> None:
+        self.id = id  # from the database, 0 for instances
         self.real_name = name
 
         if self.real_name.startswith("#spec_"):
@@ -125,13 +133,14 @@ class Channel:
         return priv & self.read_priv != 0
 
     def _save_history(self, sender: Player, msg: str) -> None:
-        """Keep the last messages of public channels for the website chat."""
+        """Keep the last messages of public channels for the website chat and for lazer."""
+        message_id = lazer_chat.on_channel_message(self, sender, msg)
         # only channels every player can read (never #staff, #admin, #supporter...)
         if self.instance or int(self.read_priv) not in (0, int(Privileges.UNRESTRICTED)):
             return
         try:
             app.state.loop.create_task(
-                save_channel_message(self.real_name, sender.name, sender.id, msg),
+                save_channel_message(self.real_name, sender.name, sender.id, msg, message_id),
             )
         except (RuntimeError, AttributeError):
             pass
@@ -229,6 +238,7 @@ class Channel:
         for player in recipients:
             if player in self:
                 player.send(msg, sender=sender, chan=self)
+        lazer_chat.on_channel_message(self, sender, msg, {p.id for p in recipients} | {sender.id})
         # hidden command or its answer, seen only by the staff (and the sender)
         self._save_match_chat(sender, msg, hidden=True)
 

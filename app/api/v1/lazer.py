@@ -43,6 +43,7 @@ from app.objects.beatmap import ensure_osu_file_is_available
 from app.objects.score import Score
 from app.repositories import users as users_repo
 from app.usecases import lazer_bss
+from app.usecases import lazer_chat
 from app.usecases import lazer_presence
 from app.usecases import map_status
 from app.usecases import passwords
@@ -593,6 +594,94 @@ class OnlineRequest(BaseModel):
 @router.post("/online")
 async def lazer_online(args: OnlineRequest) -> dict[str, object]:
     return {"online": await lazer_presence.sync([player.model_dump() for player in args.online])}
+
+
+# --- chat -----------------------------------------------------------------
+
+
+class ChatRequest(BaseModel):
+    user_id: int = Field(ge=2, le=2_147_483_647)
+
+
+class ChannelRequest(ChatRequest):
+    channel_id: int = Field(ge=1, le=2_147_483_647)
+
+
+class MessagesRequest(ChannelRequest):
+    limit: int = Field(50, ge=1, le=100)
+
+
+class MessageRequest(ChannelRequest):
+    text: str = Field(max_length=2000)
+    action: bool = False
+    uuid: str = Field("", max_length=64)
+
+
+class ReadRequest(ChannelRequest):
+    message_id: int = Field(ge=0, le=2**62)
+
+
+class ChatEventsRequest(BaseModel):
+    after: int = Field(ge=0, le=2**62)
+    wait: float = Field(20.0, ge=0, le=30)
+
+
+@router.post("/chat_channels")
+async def lazer_chat_channels(args: ChatRequest) -> dict[str, object]:
+    return {"channels": await lazer_chat.channels(args.user_id)}
+
+
+@router.post("/chat_joined")
+async def lazer_chat_joined(args: ChatRequest) -> dict[str, object]:
+    return {"channels": await lazer_chat.joined(args.user_id)}
+
+
+@router.post("/chat_channel")
+async def lazer_chat_channel(args: ChannelRequest) -> dict[str, object]:
+    return {"channel": await lazer_chat.channel(args.user_id, args.channel_id)}
+
+
+@router.post("/chat_join")
+async def lazer_chat_join(args: ChannelRequest) -> dict[str, object]:
+    return {"channel": await lazer_chat.join(args.user_id, args.channel_id)}
+
+
+@router.post("/chat_leave")
+async def lazer_chat_leave(args: ChannelRequest) -> dict[str, object]:
+    await lazer_chat.leave(args.user_id, args.channel_id)
+    return {}
+
+
+@router.post("/chat_messages")
+async def lazer_chat_messages(args: MessagesRequest) -> dict[str, object]:
+    found = await lazer_chat.messages(args.user_id, args.channel_id, args.limit)
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    return {"messages": found}
+
+
+@router.post("/chat_send")
+async def lazer_chat_send(args: MessageRequest) -> dict[str, object]:
+    try:
+        return {
+            "message": await lazer_chat.send(
+                args.user_id, args.channel_id, args.text, args.action, args.uuid,
+            ),
+        }
+    except lazer_chat.MessageRefused as e:
+        return {"refused": str(e)}
+
+
+@router.post("/chat_read")
+async def lazer_chat_read(args: ReadRequest) -> dict[str, object]:
+    await lazer_chat.mark_read(args.user_id, args.channel_id, args.message_id)
+    return {}
+
+
+@router.post("/chat_events")
+async def lazer_chat_events(args: ChatEventsRequest) -> dict[str, object]:
+    """The gateway always waits here for new messages."""
+    return await lazer_chat.events(args.after, args.wait)
 
 
 # --- clans ----------------------------------------------------------------

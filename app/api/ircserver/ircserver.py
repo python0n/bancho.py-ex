@@ -26,6 +26,7 @@ from app.logging import Ansi
 from app.logging import log
 from app.objects.channel import Channel
 from app.objects.player import Player
+from app.usecases import lazer_chat
 from app.utils import make_safe_name
 
 
@@ -477,7 +478,8 @@ class IRCClient:
                     return
                 # a player loaded from sql has a token too, so check the session list
                 session = main_session(target.id)
-                if session is None or session.lazer:
+                if session is None or (session.lazer and not lazer_chat.is_here(session.id)):
+                    lazer_chat.on_private_message(target, self.player, msg)
                     # offline players get it as mail on their next login, like in the game
                     from app.repositories import mail as mail_repo
                     await mail_repo.create(from_id=self.player.id, to_id=target.id, msg=msg)
@@ -758,6 +760,7 @@ class IRCClient:
                     cmd = await _process_irc_command(fro, recipient, message)
                 else:
                     cmd = None
+                    lazer_chat.on_private_message(recipient, fro, message)
  
                 if cmd:
                     recipient.send(message, sender=fro)

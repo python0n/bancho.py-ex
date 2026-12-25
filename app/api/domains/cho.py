@@ -73,6 +73,7 @@ from app.repositories import ingame_logins as logins_repo
 from app.repositories import mail as mail_repo
 from app.repositories import users as users_repo
 from app.state import services
+from app.usecases import lazer_chat
 from app.usecases import passwords
 from app.usecases.performance import ScoreParams
 
@@ -411,24 +412,25 @@ class SendMessage(BasePacket):
     def __init__(self, reader: BanchoPacketReader) -> None:
         self.msg = reader.read_message()
 
-    async def handle(self, player: Player) -> None:
+    async def handle(self, player: Player) -> str | None:
+        """Returns why the message was not sent (stable is not told, lazer is)."""
         if player.silenced:
             log(f"{player} sent a message while silenced.", Ansi.LYELLOW)
-            return
+            return "silenced"
 
         # remove leading/trailing whitespace
         msg = self.msg.text.strip()
 
         if not msg:
-            return
+            return None
 
         if chat_flood_limited(player):
-            return
+            return "too fast"
 
         recipient = self.msg.recipient
 
         if recipient in IGNORED_CHANNELS:
-            return
+            return None
         elif recipient == "#spectator":
             if player.spectating:
                 # we are spectating someone
@@ -437,13 +439,13 @@ class SendMessage(BasePacket):
                 # we are being spectated
                 spec_id = player.id
             else:
-                return
+                return None
 
             t_chan = app.state.sessions.channels.get_by_name(f"#spec_{spec_id}")
         elif recipient == "#multiplayer":
             if not player.match:
                 # they're not in a match?
-                return
+                return None
 
             t_chan = player.match.chat
         else:
@@ -451,15 +453,15 @@ class SendMessage(BasePacket):
 
         if not t_chan:
             log(f"{player} wrote to non-existent {recipient}.", Ansi.LYELLOW)
-            return
+            return "no channel"
 
         if player not in t_chan:
             log(f"{player} wrote to {recipient} without being in it.")
-            return
+            return "no channel"
 
         if not t_chan.can_write(player.priv):
             log(f"{player} wrote to {recipient} with insufficient privileges.")
-            return
+            return "read only"
 
         # limit message length to 2k chars
         # perhaps this could be dangerous with !py..?
@@ -555,6 +557,7 @@ class SendMessage(BasePacket):
         log_chat_to_disk(
             f"[{get_timestamp(full=True, tz=ZoneInfo('GMT'))}] {player} @ {t_chan}: {logged_msg}",
         )
+        return None
 
 
 @register(ClientPackets.LOGOUT, restricted=True)
@@ -1339,20 +1342,21 @@ class SendPrivateMessage(BasePacket):
     def __init__(self, reader: BanchoPacketReader) -> None:
         self.msg = reader.read_message()
 
-    async def handle(self, player: Player) -> None:
+    async def handle(self, player: Player) -> str | None:
+        """Returns why the message was not sent (stable is not told, lazer is)."""
         if player.silenced:
             if app.settings.DEBUG:
                 log(f"{player} tried to send a dm while silenced.", Ansi.LYELLOW)
-            return
+            return "silenced"
 
         # remove leading/trailing whitespace
         msg = self.msg.text.strip()
 
         if not msg:
-            return
+            return None
 
         if chat_flood_limited(player):
-            return
+            return "too fast"
 
         target_name = self.msg.recipient
 
@@ -1365,21 +1369,21 @@ class SendPrivateMessage(BasePacket):
                     f"{player} tried to write to non-existent user {target_name}.",
                     Ansi.LYELLOW,
                 )
-            return
+            return "no player"
 
         if player.id in target.blocks:
             player.enqueue(app.packets.user_dm_blocked(target_name))
 
             if app.settings.DEBUG:
                 log(f"{player} tried to message {target}, but they have them blocked.")
-            return
+            return "blocked"
 
         if target.pm_private and player.id not in target.friends:
             player.enqueue(app.packets.user_dm_blocked(target_name))
 
             if app.settings.DEBUG:
                 log(f"{player} tried to message {target}, but they are blocking dms.")
-            return
+            return "blocked"
 
         if target.silenced:
             # if target is silenced, inform player.
@@ -1387,7 +1391,7 @@ class SendPrivateMessage(BasePacket):
 
             if app.settings.DEBUG:
                 log(f"{player} tried to message {target}, but they are silenced.")
-            return
+            return "target silenced"
 
         # limit message length to 2k chars
         # perhaps this could be dangerous with !py..?
@@ -1407,7 +1411,7 @@ class SendPrivateMessage(BasePacket):
             # target is not bot, send the message normally if online
             # a player loaded from sql has a token too, so check the session list
             online = app.state.sessions.players.get(id=target.id)
-            if online is not None and not online.lazer:
+            if online is not None and (not online.lazer or lazer_chat.is_here(online.id)):
                 target.send(msg, sender=player)
                 # players connected through IRC get it there too
                 irc = getattr(app.state.services, "irc", None)
@@ -1418,6 +1422,7 @@ class SendPrivateMessage(BasePacket):
                     for own in irc.clients_of(player):
                         await own.add_queue(f":{player.name} PRIVMSG {target.name} :{msg}")
             else:
+                lazer_chat.on_private_message(target, player, msg)
                 # inform user they're offline, but
                 # will receive the mail @ next login.
                 player.enqueue(
@@ -1434,6 +1439,7 @@ class SendPrivateMessage(BasePacket):
                 msg=msg,
             )
         else:
+            lazer_chat.on_private_message(target, player, msg)
             # messaging the bot, check for commands & /np.
             if msg.startswith(app.settings.COMMAND_PREFIX):
                 cmd = await commands.process_commands(player, target, msg)
@@ -1536,6 +1542,7 @@ class SendPrivateMessage(BasePacket):
             log(f"{player} @ {target}: {mask_mp_password(msg)}", Ansi.LCYAN)
         else:
             log(f"{player} @ {target}: [private message, {len(msg)} chars]", Ansi.LCYAN)
+        return None
 
 
 @register(ClientPackets.PART_LOBBY)

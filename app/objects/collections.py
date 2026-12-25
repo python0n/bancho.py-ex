@@ -86,6 +86,7 @@ class Channels(list[Channel]):
                     read_priv=Privileges(row["read_priv"]),
                     write_priv=Privileges(row["write_priv"]),
                     auto_join=row["auto_join"] == 1,
+                    id=row["id"],
                 ),
             )
 

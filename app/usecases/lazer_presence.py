@@ -21,6 +21,7 @@ from app.logging import log
 from app.objects.player import Action
 from app.objects.player import Player
 from app.repositories import ingame_logins as logins_repo
+from app.usecases import lazer_chat
 
 ACTIONS = {
     "idle": Action.Idle,
@@ -162,6 +163,7 @@ async def sync(online: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 session, ACTIONS[entry["action"]], entry["text"], entry["map_id"], entry["mode"],
             )
             _note_activity(session, changed)
+        await lazer_chat.sync(set(wanted))
     return [
         {
             "id": player.id,

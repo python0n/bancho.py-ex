@@ -40,6 +40,7 @@ from app.repositories import logs as logs_repo
 from app.repositories import stats as stats_repo
 from app.repositories import users as users_repo
 from app.state.services import Geolocation
+from app.usecases import lazer_chat
 from app.utils import escape_enum
 from app.utils import make_safe_name
 from app.utils import pymysql_encode
@@ -580,6 +581,7 @@ class Player:
 
         # wipe their messages from any channels.
         app.state.sessions.players.enqueue(app.packets.user_silenced(self.id))
+        lazer_chat.on_silence(self.id)
 
         # remove them from multiplayer match (if any).
         if self.match:
@@ -1124,6 +1126,8 @@ class Player:
                 sender_id=sender.id,
             ),
         )
+        if chan is None:
+            lazer_chat.on_private_message(self, sender, msg)
 
     def send_bot(self, msg: str) -> None:
         """Enqueue `msg` to `self` from bot."""
@@ -1137,3 +1141,4 @@ class Player:
                 sender_id=bot.id,
             ),
         )
+        lazer_chat.on_private_message(self, bot, msg)
