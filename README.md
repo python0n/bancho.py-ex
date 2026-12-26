@@ -132,6 +132,14 @@ changelog.
   never refused because of them.
 - `lazer_map_tags`, `lazer_reports`, `lazer_errors`: tags of maps, reports and errors sent by the client.
 
+### Training center and TSG!tilt
+- `app/usecases/training.py`: numbers counted by TSG Lazer from the replays on a player's computer, kept for the
+  training center of the website. The replays themselves are never sent.
+- `app/usecases/training_plan.py`, `training_practice.py`: exercises for today and practice of a chosen skill, with maps of the
+  player's level. `tools/map_skills.py` fills the table with kinds of maps, their stars and BPM with mods.
+- `app/usecases/duels.py`: maps for the duels of TSG!tilt, the level of both players and finished duels. The rules are in
+  tsg-lazer.
+
 ### Redis
 - `ex:map_status_change` on every map status change; `#announce` and `#osu` messages; BSS uploads.
   Our Discord bot listens to these.
