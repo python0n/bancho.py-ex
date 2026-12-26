@@ -20,6 +20,16 @@ def test_skills_come_from_votes_first() -> None:
     assert of_map((), None, 4) == 0
 
 
+def test_votes_for_everything_say_nothing() -> None:
+    everything = {
+        "jumps/wide", "streams/flow aim", "tech/aim control", "streams/stamina", "streams/bursts", "tech/finger control", "skillset/alt",
+        "skillset/tech",
+    }
+    assert of_map(everything, "jump", 4) == 0
+    assert of_map(everything, None, 6) == BITS["precision"]
+    assert of_map({"streams/stamina", *(f"style/{i}" for i in range(40))}, "burst", 4) == 0
+
+
 def notes(*groups: tuple[int, int, int]) -> str:
     """(how many, ms between them, px between them), a second of rest after each"""
     lines, time = [], 1000

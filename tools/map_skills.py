@@ -81,6 +81,9 @@ async def main() -> int:
             skills = map_skills.of_map(tags.get(row["id"], ()), styles.get(row["id"]), row["cs"])
             if known.get(row["id"]) == (row["md5"], skills) and not args.again:
                 continue
+            if not skills and row["id"] in known:
+                await database.execute("UPDATE map_skills SET skills = 0 WHERE map_id = :map_id", {"map_id": row["id"]})
+                continue
             file = next((path for folder in folders if (path := folder / f"{row['id']}.osu").is_file()), None)
             if file is None or not skills:
                 continue

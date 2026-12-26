@@ -35,6 +35,10 @@ TAGS = {
 }
 SMALL_CIRCLES = 5.5
 
+# votes for nearly everything are a joke or say nothing, so such a map is not offered
+MOST_TAGS = 26
+MOST_SKILLS = 6
+
 SLOWEST, FASTEST = 125.0, 40.0  # ms between notes at 1/4, so from 120 to 375 BPM
 CLOSE = 110.0  # osu! px, farther notes are jumps
 STREAM = 5
@@ -48,6 +52,8 @@ def of_map(tags: Collection[str], style: str | None, cs: float) -> int:
         skill = TAGS.get(tag) or TAGS.get(tag.split("/")[0])
         if skill is not None:
             skills |= BITS[skill]
+    if len(tags) > MOST_TAGS or skills.bit_count() > MOST_SKILLS:
+        skills = 0
     if not tags:
         skills |= BITS.get({"jump": "jumps", "stream": "streams", "burst": "bursts"}.get(style or "", ""), 0)
     if cs >= SMALL_CIRCLES:
