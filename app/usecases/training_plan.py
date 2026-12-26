@@ -67,14 +67,14 @@ def level_of(plays: Sequence[Mapping[str, Any]]) -> float | None:
     return clean[len(clean) // 2] if len(clean) >= 5 else None
 
 
-def _kind(task: Mapping[str, Any], values: dict[str, Any]) -> str:
-    """The maps of a task in SQL, without the difficulty."""
+def _kind(task: Mapping[str, Any], values: dict[str, Any], *, maps: bool = False) -> str:
+    """The maps of a task in SQL, without the difficulty. `maps`: those to propose, faster ones count as well."""
     if task["key"] == "reach":
         return "st.style = 'jump' AND m.cs < 4.5"
     if task["key"] == "small":
         return "st.style <> 'stream' AND m.cs BETWEEN 4.5 AND 5.5"
-    values |= {"bpm_from": task["bpm"] - 25, "bpm_to": task["bpm"] + 6}
-    return "st.style = 'stream' AND m.bpm BETWEEN :bpm_from AND :bpm_to"
+    values |= {"bpm_from": task["bpm"] - 25, "bpm_to": task["bpm"] + (6 if maps else 60)}
+    return "st.style = 'stream' AND COALESCE(NULLIF(k.stream_bpm, 0), m.bpm) BETWEEN :bpm_from AND :bpm_to"
 
 
 async def player_level(user_id: int) -> float | None:
@@ -108,9 +108,10 @@ async def _maps(user_id: int, task: Mapping[str, Any], level: float, pick: rando
         # farther from the level when there are too few maps of this kind
         for wider in (0.0, 0.4, 0.9, 1.5):
             values: dict[str, Any] = {"low": level + low - wider, "high": level + high + wider / 2}
-            kind = _kind(task, values)
+            kind = _kind(task, values, maps=True)
             rows = await database.fetch_all(
-                f"SELECT {FIELDS} FROM sh_map_style st JOIN maps m ON m.id = st.map_id WHERE {kind} "
+                f"SELECT {FIELDS} FROM sh_map_style st JOIN maps m ON m.id = st.map_id "
+                f"LEFT JOIN map_skills k ON k.map_id = m.id WHERE {kind} "
                 "AND m.mode = 0 AND m.status IN (2, 3, 5) AND m.diff BETWEEN :low AND :high "
                 "AND m.total_length BETWEEN 45 AND 270",
                 values,
@@ -146,7 +147,8 @@ async def _done(user_id: int, task: Mapping[str, Any], since: int) -> int:
     seconds = await database.fetch_val(
         # pauses do not count; failed and left plays do
         "SELECT COALESCE(SUM(LEAST(s.time_elapsed / 1000, m.total_length)), 0) FROM scores s "
-        f"JOIN maps m ON m.md5 = s.map_md5 JOIN sh_map_style st ON st.map_id = m.id WHERE {today} AND {kind}",
+        f"JOIN maps m ON m.md5 = s.map_md5 JOIN sh_map_style st ON st.map_id = m.id "
+        f"LEFT JOIN map_skills k ON k.map_id = m.id WHERE {today} AND {kind}",
         values,
     )
     return int(seconds) // 60
@@ -170,7 +172,10 @@ async def plan(user_id: int, *, harder: int, seed: int, now: datetime) -> dict[s
     for task in tasks:
         # the same maps all day, until the player asks for others
         pick = random.Random(f"{user_id} {day} {task['key']} {seed}")
-        task["maps"] = await _maps(user_id, task, stars, pick)
+        # harder streams are faster ones: by 5 BPM and only a bit by stars
+        asked = task | {"bpm": task["bpm"] + 5 * harder} if task["key"] == "streams" else task
+        level_for_maps = max(1.0, stars - 0.2 * harder) if task["key"] == "streams" else stars
+        task["maps"] = await _maps(user_id, asked, level_for_maps, pick)
         task["amount"] = await _done(user_id, task, since)
         task["ticked"] = task["key"] in ticked
         task["done"] = task["ticked"] or task["amount"] >= task["goal"]

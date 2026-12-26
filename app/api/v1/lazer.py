@@ -35,6 +35,7 @@ from pydantic import Field
 import app.settings
 import app.state
 from app.api.v1.api import api_get_replay
+from app.constants.mods import Mods
 from app.constants.privileges import Privileges
 from app.logging import Ansi
 from app.logging import log
@@ -55,6 +56,7 @@ from app.usecases import passwords
 from app.usecases import pp_history
 from app.usecases import training
 from app.usecases import training_plan
+from app.usecases import training_practice
 from app.usecases.lazer_marks import lazer_mark
 from app.usecases.notifications import notify
 from app.usecases.replay_approval import REPLAYS_PATH
@@ -1241,6 +1243,26 @@ class TrainingTickRequest(BaseModel):
 @router.post("/training_plan")
 async def lazer_training_plan(args: TrainingPlanRequest) -> dict[str, object]:
     return await training_plan.plan(args.user_id, harder=args.harder, seed=args.seed, now=datetime.now(UTC))
+
+
+class TrainingPracticeRequest(BaseModel):
+    user_id: int = Field(ge=3, le=2_147_483_647)
+    skill: Literal[
+        "jumps", "flow", "control", "streams", "speed", "bursts", "finger", "alt", "tech", "precision", "reading",
+    ] | None = None
+    mods: list[Literal["EZ", "HD", "HR", "DT"]] = Field(default=[], max_length=4)
+    harder: int = Field(0, ge=-20, le=20)
+    seed: int = Field(0, ge=0, le=1_000_000)
+
+
+@router.post("/training_practice")
+async def lazer_training_practice(args: TrainingPracticeRequest) -> dict[str, object]:
+    if {"EZ", "HR"} <= set(args.mods):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY)
+    return await training_practice.practice(
+        args.user_id, skill=args.skill, mods=Mods.from_modstr("".join(args.mods)), harder=args.harder,
+        seed=args.seed, now=datetime.now(UTC),
+    )
 
 
 @router.post("/training_tick")

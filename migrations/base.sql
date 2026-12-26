@@ -707,6 +707,20 @@ CREATE TABLE training_ticks (
     PRIMARY KEY (user_id, day, task)
 ) ENGINE=InnoDB;
 
+CREATE TABLE map_skills (
+    map_id INT NOT NULL,
+    md5 CHAR(32) CHARACTER SET ascii NOT NULL,
+    skills INT NOT NULL,
+    stream_bpm SMALLINT NOT NULL,
+    stream_share FLOAT NOT NULL,
+    stars_ez FLOAT NOT NULL,
+    stars_hr FLOAT NOT NULL,
+    stars_dt FLOAT NOT NULL,
+    stars_ezdt FLOAT NOT NULL,
+    stars_hrdt FLOAT NOT NULL,
+    PRIMARY KEY (map_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE duels (
     id INT NOT NULL AUTO_INCREMENT,
     challenger_id INT NOT NULL,

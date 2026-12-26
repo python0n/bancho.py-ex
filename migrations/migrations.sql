@@ -792,3 +792,19 @@ CREATE TABLE IF NOT EXISTS duel_story (
     offered VARCHAR(200) CHARACTER SET ascii NOT NULL,
     PRIMARY KEY (user_id)
 ) ENGINE=InnoDB;
+
+# v5.39.0
+# practice of a chosen skill in the training center
+CREATE TABLE IF NOT EXISTS map_skills (
+    map_id INT NOT NULL,
+    md5 CHAR(32) CHARACTER SET ascii NOT NULL,
+    skills INT NOT NULL,
+    stream_bpm SMALLINT NOT NULL,
+    stream_share FLOAT NOT NULL,
+    stars_ez FLOAT NOT NULL,
+    stars_hr FLOAT NOT NULL,
+    stars_dt FLOAT NOT NULL,
+    stars_ezdt FLOAT NOT NULL,
+    stars_hrdt FLOAT NOT NULL,
+    PRIMARY KEY (map_id)
+) ENGINE=InnoDB;
