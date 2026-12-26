@@ -16,6 +16,14 @@ from app.usecases import training_plan
 
 SECONDS = (30, 75)
 NEW_PLAYER = 2.5
+# Nerves are the points of this mode: what a win gives, against a player and against each level of tsgsama.
+WIN_NERVES = 30
+PROGRAM_NERVES = (10, 20, 30, 40)
+TOTAL_NERVES = 10
+LOST_NERVES = -10
+LEFT_NERVES = -20
+# two friends cannot play each other to the top: so many duels of a pair count in 24 hours
+COUNTED_A_DAY = 3
 GHOSTS = ("fullcombo", "retry", "afk", "farm", "energy", "sniper", "choke", "teacher", "sleep")
 
 
@@ -75,6 +83,42 @@ async def find_map(
     return None
 
 
+def nerves_for(*, won: bool, total: bool, left: bool, story_level: int | None) -> int:
+    """What a duel changes for one of the players."""
+    if not won:
+        return LEFT_NERVES if left else LOST_NERVES
+    gained = WIN_NERVES if story_level is None else PROGRAM_NERVES[min(story_level, len(PROGRAM_NERVES) - 1)]
+    return gained + (TOTAL_NERVES if total else 0)
+
+
+async def _count_nerves(
+    challenger_id: int, boss_id: int, winner_id: int, *, total: bool, left: bool, story_level: int | None,
+) -> dict[int, int]:
+    """Nerves of both after the duel. tsgsama has none, she plays on a different level with everybody."""
+    database = app.state.services.database
+    players = [challenger_id] if story_level is not None else [challenger_id, boss_id]
+    counts = True
+    if story_level is None:
+        today = await database.fetch_val(
+            "SELECT COUNT(*) FROM duels WHERE ended_at > UTC_TIMESTAMP() - INTERVAL 1 DAY AND story_level IS NULL "
+            "AND ((challenger_id = :one AND boss_id = :two) OR (challenger_id = :two AND boss_id = :one))",
+            {"one": challenger_id, "two": boss_id},
+        )
+        counts = today < COUNTED_A_DAY
+    after = {}
+    for user_id in sorted(players):
+        change = nerves_for(won=winner_id == user_id, total=total, left=left, story_level=story_level) if counts else 0
+        await database.execute(
+            "INSERT INTO duel_nerves (user_id, nerves) VALUES (:user_id, GREATEST(0, :change)) "
+            "ON DUPLICATE KEY UPDATE nerves = GREATEST(0, nerves + :change)",
+            {"user_id": user_id, "change": change},
+        )
+        after[user_id] = await database.fetch_val(
+            "SELECT nerves FROM duel_nerves WHERE user_id = :user_id", {"user_id": user_id},
+        )
+    return after
+
+
 async def save(
     *,
     challenger_id: int,
@@ -93,10 +137,13 @@ async def save(
     """Keeps the duel and, against tsgsama, the progress of the player. Returns its id."""
     database = app.state.services.database
     async with database.transaction():
+        nerves = await _count_nerves(
+            challenger_id, boss_id, winner_id, total=total, left=reason == "left", story_level=story_level,
+        )
         duel_id = await database.execute(
             "INSERT INTO duels (challenger_id, boss_id, winner_id, reason, total, rounds, story_level, "
-            "started_at, ended_at, log) VALUES (:challenger_id, :boss_id, :winner_id, :reason, :total, :rounds, "
-            ":story_level, :started_at, :ended_at, :log)",
+            "started_at, ended_at, log, challenger_nerves, boss_nerves) VALUES (:challenger_id, :boss_id, :winner_id, :reason, :total, :rounds, "
+            ":story_level, :started_at, :ended_at, :log, :challenger_nerves, :boss_nerves)",
             {
                 "challenger_id": challenger_id,
                 "boss_id": boss_id,
@@ -108,6 +155,8 @@ async def save(
                 "started_at": started_at.replace(tzinfo=None),
                 "ended_at": ended_at.replace(tzinfo=None),
                 "log": json.dumps(log, separators=(",", ":")),
+                "challenger_nerves": nerves.get(challenger_id),
+                "boss_nerves": nerves.get(boss_id),
             },
         )
         if maps:

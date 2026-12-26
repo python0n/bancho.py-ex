@@ -719,9 +719,18 @@ CREATE TABLE duels (
     started_at DATETIME NOT NULL,
     ended_at DATETIME NOT NULL,
     log MEDIUMTEXT NOT NULL,
+    challenger_nerves INT NULL,
+    boss_nerves INT NULL,
     PRIMARY KEY (id),
     KEY duels_challenger (challenger_id, ended_at),
     KEY duels_boss (boss_id, ended_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE duel_nerves (
+    user_id INT NOT NULL,
+    nerves INT NOT NULL,
+    PRIMARY KEY (user_id),
+    KEY duel_nerves_place (nerves)
 ) ENGINE=InnoDB;
 
 CREATE TABLE duel_maps (
