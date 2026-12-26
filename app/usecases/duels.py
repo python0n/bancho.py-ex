@@ -31,6 +31,8 @@ class PlayedMap(TypedDict):
     missed: float
     passed: bool
     gained: int
+    accuracy: float | None
+    max_combo: int | None
 
 
 async def _story(user_id: int) -> dict[str, Any]:
@@ -111,8 +113,8 @@ async def save(
         if maps:
             await database.execute_many(
                 "INSERT INTO duel_maps (duel_id, number, user_id, hit_user_id, map_id, score_id, round, power, mods, "
-                "misses, missed, passed, gained) VALUES (:duel_id, :number, :user_id, :hit_user_id, :map_id, "
-                ":score_id, :round, :power, :mods, :misses, :missed, :passed, :gained)",
+                "misses, missed, passed, gained, accuracy, max_combo) VALUES (:duel_id, :number, :user_id, :hit_user_id, :map_id, "
+                ":score_id, :round, :power, :mods, :misses, :missed, :passed, :gained, :accuracy, :max_combo)",
                 [{"duel_id": duel_id, "number": number, **played} for number, played in enumerate(maps, 1)],
             )
         if story_level is not None:

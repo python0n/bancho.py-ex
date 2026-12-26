@@ -1276,6 +1276,8 @@ class DuelMapPlayed(BaseModel):
     missed: float
     passed: bool
     gained: int
+    accuracy: float | None = None
+    max_combo: int | None = None
 
 
 class DuelRequest(BaseModel):

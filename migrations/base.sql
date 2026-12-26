@@ -738,6 +738,8 @@ CREATE TABLE duel_maps (
     missed FLOAT NOT NULL,
     passed TINYINT(1) NOT NULL,
     gained SMALLINT NOT NULL,
+    accuracy FLOAT NULL,
+    max_combo INT NULL,
     PRIMARY KEY (duel_id, number),
     KEY duel_maps_user (user_id)
 ) ENGINE=InnoDB;
