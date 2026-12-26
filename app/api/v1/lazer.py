@@ -1256,6 +1256,7 @@ class DuelPlayerRequest(BaseModel):
 class DuelMapRequest(BaseModel):
     stars: float = Field(ge=0, le=20)
     without_sets: list[int] = Field([], max_length=200)
+    only_maps: list[int] = Field([], max_length=10_000)
 
 
 class DuelGhostRequest(BaseModel):
@@ -1299,7 +1300,7 @@ async def lazer_duel_player(args: DuelPlayerRequest) -> dict[str, object]:
 
 @router.post("/duel_map")
 async def lazer_duel_map(args: DuelMapRequest) -> dict[str, object]:
-    return {"map": await duels.find_map(args.stars, args.without_sets)}
+    return {"map": await duels.find_map(args.stars, args.without_sets, args.only_maps)}
 
 
 @router.post("/duel_save")
