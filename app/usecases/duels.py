@@ -58,9 +58,13 @@ async def _story(user_id: int) -> dict[str, Any]:
 
 
 async def player(user_id: int) -> dict[str, Any]:
-    """Stars the player handles and how far they got with tsgsama."""
+    """Stars the player handles, their nerves and how far they got with tsgsama."""
+    nerves = await app.state.services.database.fetch_val(
+        "SELECT nerves FROM duel_nerves WHERE user_id = :user_id", {"user_id": user_id},
+    )
     return {
         "level": round(await training_plan.player_level(user_id) or NEW_PLAYER, 2),
+        "nerves": nerves or 0,
         "story": await _story(user_id),
     }
 
