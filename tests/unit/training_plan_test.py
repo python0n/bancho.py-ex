@@ -4,6 +4,7 @@ from datetime import UTC
 from datetime import datetime
 
 from app.usecases.training_plan import level_of
+from app.usecases.training_plan import page_of
 from app.usecases.training_plan import tasks_of
 from app.usecases.training_plan import training_day
 
@@ -40,3 +41,21 @@ def test_level_is_the_middle_of_clean_passes() -> None:
     assert level_of([play(4 + i / 10, 0) for i in range(11)] + [play(8, 60)] * 50) == 4.5
     assert level_of([play(5, 60)] * 5) == 5  # no clean ones: all of them
     assert level_of([play(5, 0)] * 4) is None
+
+
+def test_other_maps_do_not_come_twice() -> None:
+    maps = [{"id": i, "set_id": i // 2} for i in range(26)]  # 13 sets
+    pages = [[row["set_id"] for row in page_of(maps, "day", page)] for page in range(4)]
+    assert [len(page) for page in pages] == [5, 5, 5, 5]
+    assert len(set(pages[0] + pages[1])) == 10 and set(sum(pages[:3], [])) == set(range(13))
+    assert pages[3] == pages[0]
+    # a map less leaves the others where they were
+    gone = pages[0][0]
+    left = page_of([row for row in maps if row["set_id"] != gone], "day", 0)
+    assert [row["set_id"] for row in left] == [*pages[0][1:], pages[1][0]]
+    assert len(page_of(maps[:6], "day", 7)) == 3
+    assert page_of([], "day", 1) == []
+    # farther ones after all of the near ones
+    more = maps + [{"id": i, "set_id": i, "group": 1} for i in range(100, 130)]
+    assert [row["set_id"] for row in page_of(more, "day", 1)] == pages[1]
+    assert {row["set_id"] for row in page_of(more, "day", 2)} > set(range(13)) - set(pages[0] + pages[1])

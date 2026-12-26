@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import random
 from collections.abc import Mapping
 from collections.abc import Sequence
 from datetime import datetime
@@ -14,9 +13,10 @@ from app.constants.mods import Mods
 from app.usecases.map_skills import BITS
 from app.usecases.map_skills import SKILLS
 from app.usecases.training_plan import FIELDS
-from app.usecases.training_plan import MAPS
 from app.usecases.training_plan import USUAL_LEVEL
 from app.usecases.training_plan import WITHOUT
+from app.usecases.training_plan import enough
+from app.usecases.training_plan import page_of
 from app.usecases.training_plan import training_day
 
 # how hard a map is depends on these; Hidden does not change the stars
@@ -125,7 +125,7 @@ async def _today(user_id: int, since: int) -> dict[str, int]:
 
 
 async def _maps(
-    skill: str, group: str, stars: float, bpm: int | None, pick: random.Random,
+    skill: str, group: str, stars: float, bpm: int | None, *, order: str, page: int,
 ) -> list[dict[str, Any]]:
     fast = FAST if "DT" in group else 1.0
     size = 1.3 if "HR" in group else 0.5 if "EZ" in group else 1.0
@@ -138,33 +138,29 @@ async def _maps(
             values["bits"] = TAPPED
         kind += " AND k.stream_bpm * :fast BETWEEN :bpm_from AND :bpm_to"
         low, high = 1.3, 0.5
-    rows: list[Any] = []
-    for wider in (0.0, 0.4, 0.9, 1.5):
+    rows: list[dict[str, Any]] = []
+    for part, wider in enumerate((0.0, 0.4, 0.9, 1.5)):
         values |= {"low": stars - low - wider, "high": stars + high + wider / 2}
         if bpm is not None:
             values |= {"bpm_from": bpm - 6 - 10 * wider, "bpm_to": bpm + 6 + 6 * wider}
-        rows = await app.state.services.database.fetch_all(
+        found = await app.state.services.database.fetch_all(
             f"SELECT {FIELDS}, k.stream_bpm, {STARS[group]} AS stars FROM map_skills k JOIN maps m ON m.id = k.map_id "
             f"WHERE {kind} AND m.mode = 0 AND m.status IN (2, 3, 5) AND {STARS[group]} BETWEEN :low AND :high "
             "AND m.total_length / :fast BETWEEN 40 AND 270",
             values,
         )
-        if len({row["set_id"] for row in rows}) >= 3 * MAPS:
+        known = {row["id"] for row in rows}
+        rows += [dict(row) | {"group": part} for row in found if row["id"] not in known]
+        if enough(rows, page):
             break
-    found = [dict(row) for row in rows]
-    pick.shuffle(found)
-    chosen: dict[int, dict[str, Any]] = {}
-    for row in found:
-        chosen.setdefault(row["set_id"], row)
-        if len(chosen) == MAPS:
-            break
-    for row in chosen.values():
+    chosen = page_of(rows, order, page)
+    for row in chosen:
         streams = row.pop("stream_bpm")
         row["diff"] = round(row.pop("stars"), 2)
         row["bpm"] = round((streams if bpm is not None else row["bpm"]) * fast)
         row["cs"] = round(min(10.0, row["cs"] * size), 1)
         row["total_length"] = round(row["total_length"] / fast)
-    return sorted(chosen.values(), key=lambda row: row["bpm"] if bpm is not None else row["diff"])
+    return sorted(chosen, key=lambda row: row["bpm"] if bpm is not None else row["diff"])
 
 
 async def practice(
@@ -218,8 +214,8 @@ async def practice(
     else:
         stars += STARS_STEP * harder
     stars = max(1.0, stars)
-    pick = random.Random(f"{user_id} {day} {skill} {int(mods)} {seed}")
+    maps = await _maps(skill, group, stars, bpm, order=f"{user_id} {day} {skill} {int(mods)}", page=seed)
     answer["chosen"] = {
-        "skill": skill, "stars": round(stars, 1), "bpm": bpm, "maps": await _maps(skill, group, stars, bpm, pick),
+        "skill": skill, "stars": round(stars, 1), "bpm": bpm, "maps": maps,
     }
     return answer

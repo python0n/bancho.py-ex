@@ -1228,10 +1228,17 @@ async def lazer_training_playcounts(args: TrainingPlaycountsRequest) -> dict[str
     return {}
 
 
+class TrainingPlanChange(BaseModel):
+    task: Literal["reach", "small", "stay", "streams"]
+    harder: int = Field(0, ge=-10, le=10)
+    seed: int = Field(0, ge=0, le=1_000_000)
+
+
 class TrainingPlanRequest(BaseModel):
     user_id: int = Field(ge=3, le=2_147_483_647)
     harder: int = Field(0, ge=-10, le=10)
     seed: int = Field(0, ge=0, le=1_000_000)
+    changes: list[TrainingPlanChange] = Field([], max_length=4)
 
 
 class TrainingTickRequest(BaseModel):
@@ -1242,7 +1249,10 @@ class TrainingTickRequest(BaseModel):
 
 @router.post("/training_plan")
 async def lazer_training_plan(args: TrainingPlanRequest) -> dict[str, object]:
-    return await training_plan.plan(args.user_id, harder=args.harder, seed=args.seed, now=datetime.now(UTC))
+    return await training_plan.plan(
+        args.user_id, harder=args.harder, seed=args.seed, now=datetime.now(UTC),
+        changes={change.task: (change.harder, change.seed) for change in args.changes},
+    )
 
 
 class TrainingPracticeRequest(BaseModel):
