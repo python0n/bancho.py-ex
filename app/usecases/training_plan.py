@@ -77,7 +77,7 @@ def _kind(task: Mapping[str, Any], values: dict[str, Any]) -> str:
     return "st.style = 'stream' AND m.bpm BETWEEN :bpm_from AND :bpm_to"
 
 
-async def _level(user_id: int) -> float | None:
+async def player_level(user_id: int) -> float | None:
     for days in (90, 400):
         rows = await app.state.services.database.fetch_all(
             "SELECT m.diff, s.nmiss, s.n300 + s.n100 + s.n50 + s.nmiss AS notes "
@@ -165,7 +165,7 @@ async def plan(user_id: int, *, harder: int, seed: int, now: datetime) -> dict[s
             {"user_id": user_id, "day": day},
         )
     }
-    level = await _level(user_id) if tasks else None
+    level = await player_level(user_id) if tasks else None
     stars = max(1.0, (level or USUAL_LEVEL) + 0.3 * harder)
     for task in tasks:
         # the same maps all day, until the player asks for others

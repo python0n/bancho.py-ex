@@ -735,3 +735,49 @@ CREATE TABLE IF NOT EXISTS training_ticks (
     task VARCHAR(16) CHARACTER SET ascii NOT NULL,
     PRIMARY KEY (user_id, day, task)
 ) ENGINE=InnoDB;
+
+# v5.38.0
+# duels of TSG!tilt
+CREATE TABLE IF NOT EXISTS duels (
+    id INT NOT NULL AUTO_INCREMENT,
+    challenger_id INT NOT NULL,
+    boss_id INT NOT NULL,
+    winner_id INT NOT NULL,
+    reason VARCHAR(16) CHARACTER SET ascii NOT NULL,
+    total TINYINT(1) NOT NULL,
+    rounds SMALLINT NOT NULL,
+    story_level TINYINT NULL,
+    started_at DATETIME NOT NULL,
+    ended_at DATETIME NOT NULL,
+    log MEDIUMTEXT NOT NULL,
+    PRIMARY KEY (id),
+    KEY duels_challenger (challenger_id, ended_at),
+    KEY duels_boss (boss_id, ended_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS duel_maps (
+    duel_id INT NOT NULL,
+    number SMALLINT NOT NULL,
+    user_id INT NOT NULL,
+    hit_user_id INT NOT NULL,
+    map_id INT NOT NULL,
+    score_id BIGINT UNSIGNED NULL,
+    round SMALLINT NOT NULL,
+    power SMALLINT NOT NULL,
+    mods VARCHAR(16) CHARACTER SET ascii NOT NULL,
+    misses INT NOT NULL,
+    missed FLOAT NOT NULL,
+    passed TINYINT(1) NOT NULL,
+    gained SMALLINT NOT NULL,
+    PRIMARY KEY (duel_id, number),
+    KEY duel_maps_user (user_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS duel_story (
+    user_id INT NOT NULL,
+    wins INT NOT NULL,
+    losses INT NOT NULL,
+    ghosts VARCHAR(500) CHARACTER SET ascii NOT NULL,
+    offered VARCHAR(200) CHARACTER SET ascii NOT NULL,
+    PRIMARY KEY (user_id)
+) ENGINE=InnoDB;

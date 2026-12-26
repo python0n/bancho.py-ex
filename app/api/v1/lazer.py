@@ -50,6 +50,7 @@ from app.usecases import lazer_multi
 from app.usecases import lazer_presence
 from app.usecases import lazer_spectate
 from app.usecases import map_status
+from app.usecases import duels
 from app.usecases import passwords
 from app.usecases import pp_history
 from app.usecases import training
@@ -1246,6 +1247,73 @@ async def lazer_training_plan(args: TrainingPlanRequest) -> dict[str, object]:
 async def lazer_training_tick(args: TrainingTickRequest) -> dict[str, object]:
     await training_plan.tick(args.user_id, args.task, done=args.done, now=datetime.now(UTC))
     return {}
+
+
+class DuelPlayerRequest(BaseModel):
+    user_id: int = Field(ge=3, le=2_147_483_647)
+
+
+class DuelMapRequest(BaseModel):
+    stars: float = Field(ge=0, le=20)
+    without_sets: list[int] = Field([], max_length=200)
+
+
+class DuelGhostRequest(BaseModel):
+    user_id: int = Field(ge=3, le=2_147_483_647)
+    ghost: Literal["fullcombo", "retry", "afk", "farm", "energy", "sniper", "choke", "teacher", "sleep"]
+
+
+class DuelMapPlayed(BaseModel):
+    user_id: int
+    hit_user_id: int
+    map_id: int
+    score_id: int | None
+    round: int
+    power: int
+    mods: str = Field(max_length=16)
+    misses: int
+    missed: float
+    passed: bool
+    gained: int
+
+
+class DuelRequest(BaseModel):
+    challenger_id: int
+    boss_id: int
+    winner_id: int
+    reason: str = Field(max_length=16)
+    total: bool
+    rounds: int
+    story_level: int | None
+    offered: list[str]
+    started_at: datetime
+    ended_at: datetime
+    log: list[dict[str, object]]
+    maps: list[DuelMapPlayed]
+
+
+@router.post("/duel_player")
+async def lazer_duel_player(args: DuelPlayerRequest) -> dict[str, object]:
+    return await duels.player(args.user_id)
+
+
+@router.post("/duel_map")
+async def lazer_duel_map(args: DuelMapRequest) -> dict[str, object]:
+    return {"map": await duels.find_map(args.stars, args.without_sets)}
+
+
+@router.post("/duel_save")
+async def lazer_duel_save(args: DuelRequest) -> dict[str, object]:
+    maps = [duels.PlayedMap(**played.model_dump()) for played in args.maps]  # type: ignore[typeddict-item]
+    return {"id": await duels.save(**args.model_dump(exclude={"maps"}), maps=maps)}
+
+
+@router.post("/duel_ghost")
+async def lazer_duel_ghost(args: DuelGhostRequest) -> dict[str, object]:
+    story = await duels.take_ghost(args.user_id, args.ghost)
+    if story is None:
+        raise HTTPException(status.HTTP_409_CONFLICT)
+    return story
 
 
 @router.post("/training_clear")
