@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 import app.packets
+import app.settings
 import app.state
 from app.constants.mods import SPEED_CHANGING_MODS
 from app.constants.mods import Mods
@@ -119,6 +120,31 @@ def on_invite(player: Player, target: Player) -> None:
             "room_invite": number(player.match), "user_id": target.id, "by": player.id,
             "password": player.match.passwd,
         })
+
+
+def invite_only_lazer(user_id: int, target_id: int, name: str) -> dict[str, Any]:
+    """
+    A room only for lazer is known just to the gateway, and nobody comes there from stable.
+    BanchoBot tells that to the invited player; returned is what it says in the room.
+    """
+    player, target = lazer_chat._session(user_id), lazer_chat._session(target_id)
+    if player is None:
+        raise Refused("You are not connected to TSG yet, try again in a moment.")
+    if target is None or target.is_bot_client:
+        raise Refused("This player is not online.")
+    if player.id in target.blocks or (target.pm_private and player.id not in target.friends):
+        raise Refused(f"{target.name} does not accept invites from you.")
+    name = " ".join(name.translate(str.maketrans("[]", "()")).split())
+    target.send_bot(
+        f"{player.name} invites you to the multiplayer room \"{name}\", but this room is only for "
+        f"TSG Lazer, so you can't join it from stable. "
+        f"[https://osu.{app.settings.DOMAIN}/docs/lazer How to get TSG Lazer]",
+    )
+    return lazer_chat.bot_message(
+        f"{target.name} is not in TSG Lazer and this room is only for TSG Lazer, so they can't join "
+        f"it from stable. I have told them. To play together make a new room and choose "
+        f"\"Stable and lazer\" in \"Who can join\".",
+    )
 
 
 def on_message(channel: Channel, message: dict[str, Any], only: set[int] | None) -> None:

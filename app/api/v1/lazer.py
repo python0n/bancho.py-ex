@@ -918,6 +918,19 @@ async def lazer_room_say(args: RoomTextRequest) -> dict[str, object]:
         return {"refused": str(e)}
 
 
+class InviteRequest(RoomPlayer):
+    target_id: int = Field(ge=1, le=2_147_483_647)
+    name: str = Field(max_length=100)
+
+
+@router.post("/invite_only_lazer")
+async def lazer_invite_only_lazer(args: InviteRequest) -> dict[str, object]:
+    try:
+        return {"message": lazer_multi.invite_only_lazer(args.user_id, args.target_id, args.name)}
+    except lazer_multi.Refused as e:
+        return {"refused": str(e)}
+
+
 @router.post("/room_frame")
 async def lazer_room_frame(args: RoomFrameRequest) -> dict[str, object]:
     await lazer_multi.frame(args.user_id, args.time, args.score)

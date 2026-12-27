@@ -508,6 +508,11 @@ async def _like_stable(text: str) -> str:
     )
 
 
+def bot_message(text: str) -> dict[str, Any]:
+    """What BanchoBot says in a multiplayer room of lazer."""
+    return _message(_next_id(), app.state.sessions.bot, text)
+
+
 async def room_message(
     user_id: int, text: str, action: bool, uuid: str, match_id: int | None = None,
 ) -> dict[str, Any]:
