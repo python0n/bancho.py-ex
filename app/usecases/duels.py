@@ -14,7 +14,6 @@ from typing import TypedDict
 import app.state
 from app.usecases import training_plan
 
-SECONDS = (30, 75)
 NEW_PLAYER = 2.5
 # Nerves are the points of this mode: what a win gives, against a player and against each level of tsgsama.
 WIN_NERVES = 30
@@ -70,9 +69,9 @@ async def player(user_id: int) -> dict[str, Any]:
 
 
 async def find_map(
-    stars: float, without_sets: Sequence[int], only_maps: Sequence[int] = (),
+    stars: float, length: tuple[int, int], without_sets: Sequence[int], only_maps: Sequence[int] = (),
 ) -> dict[str, Any] | None:
-    """A short ranked map of about that many stars. `only_maps`: those the program can play."""
+    """A ranked map of about that many stars and between so many seconds. `only_maps`: those the program can play."""
     skipped = ",".join(str(int(set_id)) for set_id in without_sets) or "0"
     known = f"AND m.id IN ({','.join(str(int(map_id)) for map_id in only_maps)}) " if only_maps else ""
     for wider in (0.1, 0.25, 0.6, 1.5, 20.0):
@@ -80,7 +79,7 @@ async def find_map(
             f"SELECT {training_plan.FIELDS}, m.md5, m.max_combo FROM maps m WHERE m.mode = 0 AND m.status IN (2, 3, 5) "
             "AND m.total_length BETWEEN :shortest AND :longest AND m.diff BETWEEN :low AND :high "
             f"{known}AND m.set_id NOT IN ({skipped}) ORDER BY RAND() LIMIT 1",
-            {"shortest": SECONDS[0], "longest": SECONDS[1], "low": stars - wider, "high": stars + wider},
+            {"shortest": length[0], "longest": length[1], "low": stars - wider, "high": stars + wider},
         )
         if row is not None:
             return dict(row)
