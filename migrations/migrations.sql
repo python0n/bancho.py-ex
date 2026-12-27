@@ -808,3 +808,60 @@ CREATE TABLE IF NOT EXISTS map_skills (
     stars_hrdt FLOAT NOT NULL,
     PRIMARY KEY (map_id)
 ) ENGINE=InnoDB;
+
+# v5.41.0
+# seasons of TSG!cheat and TSG!tilt, times in UTC. The first ones are over at once: everything until now is season 0
+CREATE TABLE IF NOT EXISTS seasons (
+    kind VARCHAR(8) CHARACTER SET ascii NOT NULL,
+    number SMALLINT NOT NULL,
+    starts_at DATETIME NOT NULL,
+    ends_at DATETIME NOT NULL,
+    closed_at DATETIME NULL,
+    PRIMARY KEY (kind, number)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS season_cheat (
+    season SMALLINT NOT NULL,
+    mode TINYINT NOT NULL,
+    user_id INT NOT NULL,
+    place INT NOT NULL,
+    tscore BIGINT UNSIGNED NOT NULL,
+    rscore BIGINT UNSIGNED NOT NULL,
+    pp INT UNSIGNED NOT NULL,
+    plays INT UNSIGNED NOT NULL,
+    playtime INT UNSIGNED NOT NULL,
+    acc FLOAT(6,3) NOT NULL,
+    max_combo INT UNSIGNED NOT NULL,
+    total_hits INT UNSIGNED NOT NULL,
+    xh_count INT UNSIGNED NOT NULL,
+    x_count INT UNSIGNED NOT NULL,
+    sh_count INT UNSIGNED NOT NULL,
+    s_count INT UNSIGNED NOT NULL,
+    a_count INT UNSIGNED NOT NULL,
+    PRIMARY KEY (season, mode, user_id),
+    KEY season_cheat_user (user_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS season_scores (
+    score_id BIGINT UNSIGNED NOT NULL,
+    season SMALLINT NOT NULL,
+    status TINYINT NOT NULL,
+    PRIMARY KEY (score_id),
+    KEY season_scores_season (season, status)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS season_tilt (
+    season SMALLINT NOT NULL,
+    user_id INT NOT NULL,
+    nerves INT NOT NULL,
+    place INT NOT NULL,
+    wins INT NOT NULL,
+    losses INT NOT NULL,
+    ghosts VARCHAR(500) CHARACTER SET ascii NOT NULL,
+    PRIMARY KEY (season, user_id),
+    KEY season_tilt_user (user_id)
+) ENGINE=InnoDB;
+
+INSERT IGNORE INTO seasons (kind, number, starts_at, ends_at) VALUES
+    ('cheat', 0, '2026-12-23 14:50:45', '2026-12-27 00:00:00'),
+    ('tilt', 0, '2026-12-26 13:34:57', '2026-12-27 00:00:00');

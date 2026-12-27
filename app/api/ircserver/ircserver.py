@@ -484,22 +484,23 @@ class IRCClient:
                 # a player loaded from sql has a token too, so check the session list
                 session = main_session(target.id)
                 if session is None or (session.lazer and not lazer_chat.is_here(session.id)):
-                    lazer_chat.on_private_message(target, self.player, msg)
                     # offline players get it as mail on their next login, like in the game
                     from app.repositories import mail as mail_repo
                     await mail_repo.create(from_id=self.player.id, to_id=target.id, msg=msg)
+                    lazer_chat.on_private_message(target, self.player, msg)
                     await self.add_queue(
                         f":{NAME} NOTICE {self.player.name} :{target.name} is offline, they will get your message on their next login.",
                     )
                     return
-            await self.send_message(self.player, recipient, msg)
             if target is not None and not target.is_bot_client:
-                # PM history (the website chat reads it); the game saves its PMs the same way
+                # PM history (the website chat reads it); the game saves its PMs the same way,
+                # before the message gets to the game, which may say at once that it was read
                 from app.repositories import mail as mail_repo
                 try:
                     await mail_repo.create(from_id=self.player.id, to_id=target.id, msg=msg)
                 except Exception as e:
                     log(f"[IRC] could not save PM history: {e!r}", Ansi.LYELLOW)
+            await self.send_message(self.player, recipient, msg)
  
             for client in await self.server.authorized_clients:
                 assert client.player is not None

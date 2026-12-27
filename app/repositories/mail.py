@@ -91,6 +91,16 @@ async def fetch_all_mail_to_user(
     return cast(list[MailWithUsernames], mail)
 
 
+async def is_unread(to_id: int, from_id: int) -> bool:
+    """Whether a user has any unread mail from another user."""
+    select_stmt = (
+        select(MailTable.id)
+        .where(MailTable.to_id == to_id, MailTable.from_id == from_id, MailTable.read == False)
+        .limit(1)
+    )
+    return await app.state.services.database.fetch_one(select_stmt) is not None
+
+
 async def mark_conversation_as_read(to_id: int, from_id: int) -> list[Mail]:
     """Mark any mail in a user's conversation with another user as read."""
     select_stmt = select(*READ_PARAMS).where(

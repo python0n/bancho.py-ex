@@ -1412,6 +1412,14 @@ class SendPrivateMessage(BasePacket):
             player.send(target.away_msg, sender=target)
 
         if target is not app.state.sessions.bot:
+            # insert mail into db, marked as unread. Before anybody gets the message,
+            # since lazer says that it was read as soon as it is on the screen.
+            await mail_repo.create(
+                from_id=player.id,
+                to_id=target.id,
+                msg=msg,
+            )
+
             # target is not bot, send the message normally if online
             # a player loaded from sql has a token too, so check the session list
             online = app.state.sessions.players.get(id=target.id)
@@ -1435,13 +1443,6 @@ class SendPrivateMessage(BasePacket):
                         "receive your messsage on their next login.",
                     ),
                 )
-
-            # insert mail into db, marked as unread.
-            await mail_repo.create(
-                from_id=player.id,
-                to_id=target.id,
-                msg=msg,
-            )
         else:
             lazer_chat.on_private_message(target, player, msg)
             # messaging the bot, check for commands & /np.

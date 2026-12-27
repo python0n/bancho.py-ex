@@ -309,6 +309,12 @@ async def _with_numbers(user_id: int, described: dict[str, Any], key: str) -> di
     last = newest[-1]["id"] if newest else None
     if read is None and key.startswith("@") and newest and newest[-1]["from_id"] != user_id:
         read = 0  # somebody wrote for the first time
+    if last and int(read or 0) < last and "with" in described and described["with"] != app.state.sessions.bot.id:
+        from app.repositories import mail as mail_repo
+
+        # may have been read on the website or in stable
+        if not await mail_repo.is_unread(to_id=user_id, from_id=described["with"]):
+            read = last
     # a public channel seen for the first time starts as read
     return {**described, "last": last, "read": last if read is None else int(read)}
 

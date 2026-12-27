@@ -77,6 +77,7 @@ class SubmissionStatus(IntEnum):
     BEST = 2
     SCORE_BEST = 3
     UNRANKED = 4  # from lazer, with mods that do not count: seen in recent plays only
+    PAST_SEASON = 5  # of TSG!cheat, what it was before is in season_scores
 
     def __repr__(self) -> str:
         return {
@@ -85,6 +86,7 @@ class SubmissionStatus(IntEnum):
             self.BEST: "Best",
             self.SCORE_BEST: "ScoreBest",
             self.UNRANKED: "Unranked",
+            self.PAST_SEASON: "PastSeason",
         }[self]
 
 

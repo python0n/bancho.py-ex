@@ -28,6 +28,7 @@ async def initialize_housekeeping_tasks() -> None:
                 _disconnect_ghosts(interval=OSU_CLIENT_MIN_PING_INTERVAL // 3),
                 _reconcile_vanilla_ranks(interval=15),
                 _recover_staged_vanilla_replays(interval=60),
+                _close_seasons(interval=30),
             )
         },
     )
@@ -127,6 +128,20 @@ async def _update_bot_status(interval: int) -> None:
     while True:
         await asyncio.sleep(interval)
         app.packets.bot_stats.cache_clear()
+
+
+async def _close_seasons(interval: int) -> None:
+    """Begins new seasons of TSG!cheat and TSG!tilt when the old ones are over."""
+    from app.usecases import seasons
+
+    while True:
+        try:
+            await seasons.close_finished()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log(f"Closing a season failed, retrying later: {e!r}", Ansi.LRED)
+        await asyncio.sleep(interval)
 
 
 async def _reconcile_vanilla_ranks(interval: int) -> None:

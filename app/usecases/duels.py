@@ -12,6 +12,7 @@ from typing import Any
 from typing import TypedDict
 
 import app.state
+from app.usecases import seasons
 from app.usecases import training_plan
 
 NEW_PLAYER = 2.5
@@ -61,7 +62,9 @@ async def player(user_id: int) -> dict[str, Any]:
     nerves = await app.state.services.database.fetch_val(
         "SELECT nerves FROM duel_nerves WHERE user_id = :user_id", {"user_id": user_id},
     )
+    season = await seasons.current(seasons.TILT)
     return {
+        "season": season and {"number": season["number"], "ends_at": season["ends_at"].isoformat() + "Z"},
         "level": round(await training_plan.player_level(user_id) or NEW_PLAYER, 2),
         "nerves": nerves or 0,
         "story": await _story(user_id),
