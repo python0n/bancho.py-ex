@@ -1,16 +1,17 @@
-# bancho.py-ex - taksiegra fork
+# bancho.py-ex - taksiegra
 
 ![GitHub last commit](https://img.shields.io/github/last-commit/python0n/bancho.py-ex/dev?label=Last%20commit&color=1783a3)
 ![GitHub License](https://img.shields.io/github/license/python0n/bancho.py-ex?label=License&color=1783a3)
-![Upstream](https://img.shields.io/badge/upstream-osu--NoLimits%2Fbancho.py--ex-1783a3)
+![Based on](https://img.shields.io/badge/based%20on-osu--NoLimits%2Fbancho.py--ex-1783a3)
 ![Base](https://img.shields.io/badge/base-osuAkatsuki%2Fbancho.py-1783a3)
 
-osu! server behind [taksiegra](https://osu.taksiegra.ovh). It is a fork of
+osu! server behind [taksiegra](https://osu.taksiegra.ovh). It is based on
 [bancho.py-ex](https://github.com/osu-NoLimits/bancho.py-ex) by osu!NoLimits, which itself is built on
 [bancho.py](https://github.com/osuAkatsuki/bancho.py) by cmyui and the osu!Akatsuki team.
+It started as a fork and is now developed on its own.
 
-Installation works like upstream, so use the [upstream wiki](https://osu-nolimits.github.io/wiki/).
-This page lists what the fork changes. The version in `pyproject.toml` (5.x) is the one shown in our
+Installation works like in the original, so use the [original wiki](https://osu-nolimits.github.io/wiki/).
+This page lists what we changed. The version in `pyproject.toml` (5.x) is the one shown in our
 changelog.
 
 ## From bancho.py-ex
@@ -23,7 +24,7 @@ changelog.
 - Beatmap submission from the osu! editor (BSS), `.osz` built on demand at `/d/<set_id>`.
 - pp stored as `DECIMAL(16,3)` and absurd scores blocked before they are saved.
 
-## What the fork adds
+## What we added
 
 ### Beatmap submission (BSS)
 - Every uploaded set has an owner (`bss_sets` table). Only the owner can update a set, only inside
@@ -165,7 +166,7 @@ changelog.
 
 ## Frontend
 
-The website is our fork of [Shiina-Web](https://github.com/python0n/Shiina-Web). Other bancho.py
+The website is our [Shiina-Web](https://github.com/python0n/Shiina-Web). Other bancho.py
 frontends should work too.
 
 ## Changelog
@@ -175,7 +176,7 @@ frontends should work too.
 ## License and credits
 
 MIT, see [LICENSE](/LICENSE). The original work is copyright cmyui (2021) and the osu!Akatsuki team;
-this fork keeps the notice and the same licence.
+this version keeps the notice and the same licence.
 
 - [bancho.py](https://github.com/osuAkatsuki/bancho.py) - cmyui and osu!Akatsuki
 - [bancho.py-ex](https://github.com/osu-NoLimits/bancho.py-ex) - osu!NoLimits
@@ -184,4 +185,4 @@ this fork keeps the notice and the same licence.
   <img src="https://contrib.rocks/image?repo=osu-NoLimits/bancho.py-ex" alt="bancho.py-ex contributors" />
 </a>
 
-Fork maintained by [python0n](https://github.com/python0n).
+Maintained by [python0n](https://github.com/python0n).
