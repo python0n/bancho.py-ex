@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC
 from datetime import datetime
 
+from app.usecases import training_plan
 from app.usecases.training_plan import level_of
 from app.usecases.training_plan import page_of
 from app.usecases.training_plan import tasks_of
@@ -59,3 +60,11 @@ def test_other_maps_do_not_come_twice() -> None:
     more = maps + [{"id": i, "set_id": i, "group": 1} for i in range(100, 130)]
     assert [row["set_id"] for row in page_of(more, "day", 1)] == pages[1]
     assert {row["set_id"] for row in page_of(more, "day", 2)} > set(range(13)) - set(pages[0] + pages[1])
+
+
+def test_shown_stars_match_the_maps_of_small_circles() -> None:
+    low, high = training_plan.STARS["small"]
+    shown = training_plan.shown_stars("small", 5.0)
+    assert 5.0 + low <= shown <= 5.0 + high
+    assert training_plan.shown_stars("reach", 5.0) == 5.0
+    assert training_plan.shown_stars("small", 1.2) == 1.0

@@ -97,6 +97,12 @@ def enough(maps: Sequence[Mapping[str, Any]], page: int) -> bool:
     return len({row["set_id"] for row in maps}) >= max(3, page + 1) * MAPS
 
 
+def shown_stars(key: str, stars: float) -> float:
+    """Stars written above the maps. Small circles are practised on easier maps than the level of the player."""
+    low, high = STARS["small"] if key == "small" else (0.0, 0.0)
+    return round(max(1.0, stars + (low + high) / 2), 1)
+
+
 async def player_level(user_id: int, *, before: int = 2_147_483_647) -> float | None:
     """`before`: unix time, only from the plays up to it."""
     for days in (90, 400):
@@ -200,7 +206,7 @@ async def plan(
         if task["key"] == "streams":
             stars = max(1.0, level + 0.1 * more)
             asked["bpm"] = task["bpm_maps"] = max(80, task["bpm"] + 5 * more)
-        task["stars"] = round(stars, 1)
+        task["stars"] = shown_stars(task["key"], stars)
         # the same maps all day, until the player asks for others
         task["maps"] = await _maps(user_id, asked, stars, since=since, order=f"{user_id} {day} {task['key']}", page=page)
         task["amount"] = await _done(user_id, task, since)
