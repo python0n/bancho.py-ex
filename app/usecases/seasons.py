@@ -48,6 +48,54 @@ async def current(kind: str) -> dict[str, Any] | None:
     return dict(row) if row is not None else None
 
 
+async def every(kind: str) -> list[dict[str, Any]]:
+    """All of them, the newest first."""
+    rows = await app.state.services.database.fetch_all(
+        "SELECT number, starts_at, ends_at, closed_at IS NULL now FROM seasons WHERE kind = :kind ORDER BY number DESC",
+        {"kind": kind},
+    )
+    return [
+        {
+            "number": row["number"], "now": bool(row["now"]),
+            "starts_at": row["starts_at"].isoformat() + "Z", "ends_at": row["ends_at"].isoformat() + "Z",
+        }
+        for row in rows
+    ]
+
+
+async def cheat_ranking(number: int, mode: int, limit: int, offset: int) -> list[dict[str, Any]]:
+    """A season which is over, with the columns of an ordinary leaderboard."""
+    rows = await app.state.services.database.fetch_all(
+        f"SELECT u.id player_id, u.name, u.country, {', '.join(f's.{name}' for name in COUNTED.split(', '))}, "
+        "c.id clan_id, c.name clan_name, c.tag clan_tag FROM season_cheat s JOIN users u ON u.id = s.user_id "
+        "LEFT JOIN clans c ON c.id = u.clan_id WHERE s.season = :season AND s.mode = :mode AND s.place > 0 AND u.priv & 1 "
+        "ORDER BY s.place, u.id LIMIT :limit OFFSET :offset",
+        {"season": number, "mode": mode, "limit": limit, "offset": offset},
+    )
+    return [dict(row) for row in rows]
+
+
+async def tilt_ranking(season: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    """The season which is on or one of the past ones, by nerves."""
+    source = (
+        "(SELECT user_id, nerves FROM duel_nerves)" if season["now"]
+        else f"(SELECT user_id, nerves FROM season_tilt WHERE season = {int(season['number'])} AND place > 0)"
+    )
+    duels = (
+        "(SELECT COUNT(*) FROM duels d WHERE (d.challenger_id = u.id OR d.boss_id = u.id) "
+        "AND d.ended_at >= :starts AND d.ended_at < :ends AND d.winner_id"
+    )
+    rows = await app.state.services.database.fetch_all(
+        f"SELECT u.id, u.name, u.country, n.nerves, {duels} = u.id) won, {duels} <> u.id) lost "
+        f"FROM {source} n JOIN users u ON u.id = n.user_id WHERE u.priv & 1 ORDER BY n.nerves DESC, u.id LIMIT :limit",
+        {
+            "limit": limit,
+            **{name: datetime.fromisoformat(season[f"{name}_at"]).replace(tzinfo=None) for name in ("starts", "ends")},
+        },
+    )
+    return [dict(row) for row in rows]
+
+
 async def _archive_cheat(number: int) -> None:
     db = app.state.services.database
     season = {"season": number, "mode": FIRST_CHEAT_MODE}

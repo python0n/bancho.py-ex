@@ -54,6 +54,7 @@ from app.usecases import map_status
 from app.usecases import duels
 from app.usecases import passwords
 from app.usecases import pp_history
+from app.usecases import seasons
 from app.usecases import training
 from app.usecases import training_plan
 from app.usecases import training_practice
@@ -146,7 +147,10 @@ SCORE_COLUMNS = (
     "s.time_elapsed, s.perfect, s.pinned, "
     # the mods as picked in lazer, null for a score from stable
     "(SELECT JSON_EXTRACT(l.data, '$.mods') FROM lazer_scores l WHERE l.score_id = s.id) "
-    "lazer_mods"
+    "lazer_mods, "
+    # the season of TSG!cheat it was played in
+    "IF(s.mode >= 12, COALESCE((SELECT MAX(n.number) FROM seasons n WHERE n.kind = 'cheat' "
+    "AND n.starts_at <= s.play_time), 0), NULL) season"
 )
 MAP_COLUMNS = (
     "b.id map_id, b.set_id, b.status map_status, b.md5, b.artist, b.title, b.version, "
@@ -1339,6 +1343,30 @@ class DuelRequest(BaseModel):
     ended_at: datetime
     log: list[dict[str, object]]
     maps: list[DuelMapPlayed]
+
+
+class SeasonRequest(BaseModel):
+    kind: Literal["cheat", "tilt"]
+    season: int | None = Field(None, ge=0, le=100_000)  # the one which is on when it is left out
+    mode: int = Field(12, ge=12, le=18)
+    limit: int = Field(50, ge=1, le=101)
+    offset: int = Field(0, ge=0, le=100_000)
+
+
+@router.post("/season_ranking")
+async def lazer_season_ranking(args: SeasonRequest) -> dict[str, object]:
+    """Seasons of this kind and the ranking of one; `rows` is null for the cheat season which is on, that is the leaderboard."""
+    every = await seasons.every(args.kind)
+    chosen = next((s for s in every if (s["now"] if args.season is None else s["number"] == args.season)), None)
+    if chosen is None:
+        return {"seasons": every, "season": None, "rows": []}
+    if args.kind == seasons.TILT:
+        rows = await seasons.tilt_ranking(chosen, args.limit)
+    elif chosen["now"]:
+        rows = None
+    else:
+        rows = await seasons.cheat_ranking(chosen["number"], args.mode, args.limit, args.offset)
+    return {"seasons": every, "season": chosen["number"], "rows": rows}
 
 
 @router.post("/duel_player")
