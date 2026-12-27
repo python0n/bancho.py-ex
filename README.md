@@ -125,7 +125,7 @@ changelog.
 - A score from lazer is saved like one from stable (best score rules, stats, ranks, medals, #1s), and what only
   lazer has is kept in `lazer_scores`. Custom speeds of DT, NC, HT and DC are used for pp.
 - Status `4` for scores with mods that don't count: kept, without pp and never picked as a best score.
-- Modes 12 and 16 for plays with the cheats of our client: own rankings and stats, no medals, hidden in the
+- Modes 12-18 for plays with the cheats of our client: own rankings and stats, no medals, hidden in the
   public API. Their #1s are announced only through Redis (`ex:announce`), not in the chat of the game.
 - Players of lazer are on the same list of online players: stable, the website and the Discord bot see them.
 - Requests of the gateway have limits of their own (all lazer players come from one address), and scores and logins are
@@ -139,6 +139,11 @@ changelog.
   player's level. `tools/map_skills.py` fills the table with kinds of maps, their stars and BPM with mods.
 - `app/usecases/duels.py`: maps for the duels of TSG!tilt, the level of both players and finished duels. The rules are in
   tsg-lazer.
+
+### Seasons of TSG!cheat and TSG!tilt
+- `app/usecases/seasons.py`: their rankings start from zero every quarter. The table of a season which ended is kept with
+  places and titles, scores stay saved and say which season they are from.
+- The normal modes, Relax and Autopilot have no seasons.
 
 ### Redis
 - `ex:map_status_change` on every map status change; `#announce` and `#osu` messages; BSS uploads.
